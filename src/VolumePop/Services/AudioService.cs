@@ -71,10 +71,17 @@ public class AudioService
         catch { return false; }
     }
 
+    // The endpoint can be unplugged or re-enumerated underneath us; drop the stale wrapper so the
+    // next call re-activates a fresh one.
+    private void Forget(MMDevice? device)
+    {
+        try { if (device != null) _endpointVolumes.Remove(device.ID); } catch { }
+    }
+
     public double GetVolume(MMDevice? d)
     {
         try { return VolumeFor(d)?.MasterVolumeLevelScalar * 100.0 ?? 0; }
-        catch { return 0; }
+        catch { Forget(d); return 0; }
     }
 
     public void SetVolume(MMDevice? d, double percent)
@@ -84,13 +91,13 @@ public class AudioService
             var vol = VolumeFor(d);
             if (vol != null) vol.MasterVolumeLevelScalar = (float)Math.Clamp(percent / 100.0, 0.0, 1.0);
         }
-        catch { }
+        catch { Forget(d); }
     }
 
     public bool GetMute(MMDevice? d)
     {
         try { return VolumeFor(d)?.Mute ?? false; }
-        catch { return false; }
+        catch { Forget(d); return false; }
     }
 
     public void SetMute(MMDevice? d, bool mute)
@@ -100,7 +107,7 @@ public class AudioService
             var vol = VolumeFor(d);
             if (vol != null) vol.Mute = mute;
         }
-        catch { }
+        catch { Forget(d); }
     }
 
     /// <summary>
