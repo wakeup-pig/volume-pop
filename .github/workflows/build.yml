@@ -1,0 +1,83 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish self-contained single-file (Win11 x64)
+        run: >
+          dotnet publish src/VolumePop/VolumePop.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -o publish/selfcontained
+
+      - name: Publish lightweight framework-dependent build
+        run: >
+          dotnet publish src/VolumePop/VolumePop.csproj
+          -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -o publish/lite
+
+      - name: Prepare artifacts
+        shell: pwsh
+        run: |
+          Move-Item publish/lite/VolumePop.exe publish/lite/VolumePop-lite.exe -Force
+          Get-ChildItem publish/selfcontained, publish/lite | Select-Object FullName, Length
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VolumePop-win-x64
+          path: |
+            publish/selfcontained/VolumePop.exe
+            publish/lite/VolumePop-lite.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
+          name: VolumePop ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          append_body: true
+          body: |
+            ## 下载哪个？
+
+            | 文件 | 说明 |
+            | --- | --- |
+            | **VolumePop.exe** | 自包含单文件版，**推荐**。不需要安装 .NET，双击即可运行（体积较大，首次启动稍慢）。 |
+            | **VolumePop-lite.exe** | 轻量版，仅约 1–2 MB；需要系统已安装 [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)（体积小、启动快）。 |
+
+            系统要求：Windows 11 x64（已在 Windows 11 专业版 26H2 · OS Build 26300.10251 目标环境验证）。
+
+            ## 使用
+
+            - 启动后常驻**任务栏右下角系统托盘**，左键单击托盘图标打开音量面板，右键菜单可打开设置 / 退出，中键静音扬声器。
+            - 面板里点应用图标静音，拖动滑块或**鼠标滚轮悬停**调音量；底部左「麦克风」右「扬声器」可切换默认设备，右侧齿轮进入设置。
+            - 关闭面板会回到托盘继续运行；配置文件在 `%AppData%\VolumePop\settings.json`。
+          files: |
+            publish/selfcontained/VolumePop.exe
+            publish/lite/VolumePop-lite.exe

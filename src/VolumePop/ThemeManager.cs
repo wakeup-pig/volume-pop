@@ -1,0 +1,58 @@
+using System.Windows;
+using System.Windows.Media;
+
+namespace VolumePop;
+
+/// <summary>Applies the light / dark palette. The app simply follows the Windows theme.</summary>
+public static class ThemeManager
+{
+    private static readonly (string Key, string Light, string Dark)[] Palette =
+    {
+        ("CardBrush",        "#F3F3F3", "#2B2B2E"),
+        ("InkBrush",         "#191919", "#FFFFFF"),
+        ("TrackBrush",       "#868686", "#8A8A8E"),
+        ("PctBrush",         "#9A9A9A", "#A8A8AD"),
+        ("DividerBrush",     "#E1E1E3", "#3D3D42"),
+        ("AccentBrush",      "#1E52C3", "#4C8DFF"),
+        ("LiveBrush",        "#14B82C", "#3EDB57"),
+        ("SlotBrush",        "#E7E7EA", "#3A3A3F"),
+        ("SlotHoverBrush",   "#DEDEE2", "#45454B"),
+        ("SlotPressedBrush", "#D6D6DA", "#505057"),
+        ("HoverBrush",       "#E4E4E8", "#3F3F45"),
+        ("HoverFaintBrush",  "#14000000", "#1FFFFFFF"),
+        ("MenuHoverBrush",   "#E6E6E8", "#3F3F45"),
+        ("SubTextBrush",     "#7A7A7E", "#ACACB2"),
+        ("SetCardBrush",     "#FAFAFA", "#333338"),
+        ("SetBorderBrush",   "#E4E4E7", "#47474D"),
+        ("SetLineBrush",     "#ECECEE", "#3E3E44"),
+        ("SwitchOffBrush",   "#C9C9CD", "#5E5E64"),
+        ("ThumbStrokeBrush", "#66000000", "#66000000"),
+    };
+
+    public static bool IsDark { get; private set; }
+
+    public static bool SystemPrefersDark()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var v = key?.GetValue("AppsUseLightTheme");
+            if (v is int i) return i == 0;
+        }
+        catch { }
+        return false;
+    }
+
+    public static void Apply()
+    {
+        IsDark = SystemPrefersDark();
+        var res = Application.Current?.Resources;
+        if (res == null) return;
+        foreach (var (key, light, dark) in Palette)
+        {
+            var color = (Color)ColorConverter.ConvertFromString(IsDark ? dark : light);
+            res[key] = new SolidColorBrush(color);
+        }
+    }
+}
