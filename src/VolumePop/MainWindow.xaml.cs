@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         }
         catch { }
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
 
         Loaded += (_, _) =>
@@ -171,6 +171,22 @@ public partial class MainWindow : Window
         DevicePopup.IsOpen = false;
         _timer.Stop();
         Hide();
+        // give the memory back to Windows while living quietly in the tray
+        try
+        {
+            GC.Collect();
+            NativeMethods.EmptyWorkingSet(NativeMethods.GetCurrentProcess());
+        }
+        catch { }
+    }
+
+    private static class NativeMethods
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        public static extern IntPtr GetCurrentProcess();
+
+        [System.Runtime.InteropServices.DllImport("psapi.dll")]
+        public static extern bool EmptyWorkingSet(IntPtr hProcess);
     }
 
     private void Reposition()
@@ -252,8 +268,6 @@ public partial class MainWindow : Window
                 RefreshSessions(outDev, outId, force);
             else
                 ClearRows();
-
-            if (IsVisible) Reposition();
         }
         catch (Exception ex)
         {
