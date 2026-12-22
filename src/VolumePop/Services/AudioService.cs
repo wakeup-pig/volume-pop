@@ -16,6 +16,25 @@ public class AudioService
 {
     private readonly MMDeviceEnumerator _enumerator = new();
 
+    // Activating the AudioEndpointVolume COM interface costs ~50 ms on some machines; keep one
+    // wrapper per endpoint instead of re-activating it on every poll tick.
+    private readonly Dictionary<string, AudioEndpointVolume> _endpointVolumes = new();
+
+    public AudioEndpointVolume? VolumeFor(MMDevice? device)
+    {
+        if (device == null) return null;
+        string id;
+        try { id = device.ID; } catch { return null; }
+        if (_endpointVolumes.TryGetValue(id, out var cached)) return cached;
+        try
+        {
+            var vol = device.AudioEndpointVolume;
+            _endpointVolumes[id] = vol;
+            return vol;
+        }
+        catch { return null; }
+    }
+
     public MMDevice? DefaultOutput()
     {
         try { return _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); }
@@ -52,34 +71,34 @@ public class AudioService
         catch { return false; }
     }
 
-    public static double GetVolume(MMDevice? d)
+    public double GetVolume(MMDevice? d)
     {
-        try { return d?.AudioEndpointVolume.MasterVolumeLevelScalar * 100.0 ?? 0; }
+        try { return VolumeFor(d)?.MasterVolumeLevelScalar * 100.0 ?? 0; }
         catch { return 0; }
     }
 
-    public static void SetVolume(MMDevice? d, double percent)
+    public void SetVolume(MMDevice? d, double percent)
     {
         try
         {
-            if (d == null) return;
-            d.AudioEndpointVolume.MasterVolumeLevelScalar = (float)Math.Clamp(percent / 100.0, 0.0, 1.0);
+            var vol = VolumeFor(d);
+            if (vol != null) vol.MasterVolumeLevelScalar = (float)Math.Clamp(percent / 100.0, 0.0, 1.0);
         }
         catch { }
     }
 
-    public static bool GetMute(MMDevice? d)
+    public bool GetMute(MMDevice? d)
     {
-        try { return d?.AudioEndpointVolume.Mute ?? false; }
+        try { return VolumeFor(d)?.Mute ?? false; }
         catch { return false; }
     }
 
-    public static void SetMute(MMDevice? d, bool mute)
+    public void SetMute(MMDevice? d, bool mute)
     {
         try
         {
-            if (d == null) return;
-            d.AudioEndpointVolume.Mute = mute;
+            var vol = VolumeFor(d);
+            if (vol != null) vol.Mute = mute;
         }
         catch { }
     }
@@ -130,10 +149,9 @@ public class AudioService
                     found[key] = (session, active);
             }
         }
-        catch (Exception ex)
+        catch
         {
             // device removed / endpoint unavailable
-            Diag("sessions:EX " + ex.GetType().Name + ": " + ex.Message);
         }
 
         foreach (var kv in found)
@@ -159,18 +177,6 @@ public class AudioService
             return string.Compare(a.DisplayName, b.DisplayName, StringComparison.CurrentCultureIgnoreCase);
         });
         return list;
-    }
-
-    private static readonly bool DiagOn = Environment.GetEnvironmentVariable("VOLUMEPOP_DIAG") == "1";
-    private static void Diag(string message)
-    {
-        if (!DiagOn) return;
-        try
-        {
-            System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "volumepop-diag.log"),
-                DateTime.Now.ToString("HH:mm:ss.fff ") + message + Environment.NewLine);
-        }
-        catch { }
     }
 
     private static bool IsSystemSession(AudioSessionControl session)

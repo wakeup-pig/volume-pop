@@ -33,6 +33,23 @@ public partial class MainWindow : Window
     private bool _spkDragging;
     private bool _micDragging;
     private FrameworkElement? _menuAnchor;
+    private string? _lastSpkName, _lastMicName, _lastSpkTip, _lastMicTip;
+
+    /* Per-second polling must not touch WPF properties with unchanged values: the flyout is a
+       layered (transparent) window rendered in software, so every needless invalidation costs CPU. */
+    private static void SetChipText(TextBlock tb, Button chip, ref string? last, string value)
+    {
+        if (last == value) return;
+        last = value;
+        tb.Text = value;
+    }
+
+    private static void SetToolTip(FrameworkElement el, ref string? last, string value)
+    {
+        if (last == value) return;
+        last = value;
+        el.ToolTip = value;
+    }
 
     private sealed class AppRow
     {
@@ -154,7 +171,7 @@ public partial class MainWindow : Window
     {
         var dev = _audio.DefaultOutput();
         if (dev == null) return;
-        AudioService.SetMute(dev, !AudioService.GetMute(dev));
+        _audio.SetMute(dev, !_audio.GetMute(dev));
         if (IsVisible) Refresh();
     }
 
@@ -162,7 +179,7 @@ public partial class MainWindow : Window
     {
         var dev = _audio.DefaultOutput();
         if (dev == null) return;
-        AudioService.SetVolume(dev, AudioService.GetVolume(dev) + deltaPercent);
+        _audio.SetVolume(dev, _audio.GetVolume(dev) + deltaPercent);
         if (IsVisible) Refresh();
     }
 
@@ -224,17 +241,17 @@ public partial class MainWindow : Window
             // ---- speaker row / chip ----
             if (outDev != null)
             {
-                string full = SafeFriendly(outDev);
-                SpkChipName.Text = ShortName(full);
-                SpkChip.ToolTip = "当前扬声器：" + full + " · 点击切换";
+                string full = FriendlyOf(outDev);
+                SetChipText(SpkChipName, SpkChip, ref _lastSpkName, ShortName(full));
+                SetToolTip(SpkChip, ref _lastSpkTip, "当前扬声器：" + full + " · 点击切换");
                 if (!_spkDragging)
                 {
-                    double v = AudioService.GetVolume(outDev);
+                    double v = _audio.GetVolume(outDev);
                     if (Math.Abs(SpkSlider.Value - v) > 0.05) SpkSlider.Value = v;
                     string pct = $"{(int)Math.Round(v)}%";
                     if (SpkPct.Text != pct) SpkPct.Text = pct;
                 }
-                SpkMuteBtn.Opacity = AudioService.GetMute(outDev) ? 0.38 : 1.0;
+                SpkMuteBtn.Opacity = _audio.GetMute(outDev) ? 0.38 : 1.0;
             }
             else
             {
@@ -242,20 +259,20 @@ public partial class MainWindow : Window
                 SpkSlider.IsEnabled = false;
             }
 
-            // ---- mic row / chip ----
+            // ---- microphone row / chip ----
             if (inDev != null)
             {
-                string full = SafeFriendly(inDev);
-                MicChipName.Text = ShortName(full);
-                MicChip.ToolTip = "当前麦克风：" + full + " · 点击切换";
+                string full = FriendlyOf(inDev);
+                SetChipText(MicChipName, MicChip, ref _lastMicName, ShortName(full));
+                SetToolTip(MicChip, ref _lastMicTip, "当前麦克风：" + full + " · 点击切换");
                 if (!_micDragging)
                 {
-                    double v = AudioService.GetVolume(inDev);
+                    double v = _audio.GetVolume(inDev);
                     if (Math.Abs(MicSlider.Value - v) > 0.05) MicSlider.Value = v;
                     string pct = $"{(int)Math.Round(v)}%";
                     if (MicPct.Text != pct) MicPct.Text = pct;
                 }
-                MicMuteBtn.Opacity = AudioService.GetMute(inDev) ? 0.38 : 1.0;
+                MicMuteBtn.Opacity = _audio.GetMute(inDev) ? 0.38 : 1.0;
             }
             else
             {
@@ -269,18 +286,9 @@ public partial class MainWindow : Window
             else
                 ClearRows();
         }
-        catch (Exception ex)
+        catch
         {
             // keep the UI alive even if a device disappears mid-refresh
-            if (Environment.GetEnvironmentVariable("VOLUMEPOP_DIAG") == "1")
-            {
-                try
-                {
-                    System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "volumepop-diag.log"),
-                        DateTime.Now.ToString("HH:mm:ss.fff ") + "Refresh EX: " + ex + Environment.NewLine);
-                }
-                catch { }
-            }
         }
         finally
         {
@@ -586,9 +594,19 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private static string SafeFriendly(MMDevice d)
+    private readonly Dictionary<string, string> _friendlyCache = new();
+
+    /// <summary>FriendlyName opens the device property store (~100 ms on some machines); cache per device id.</summary>
+    private string FriendlyOf(MMDevice? d)
     {
-        try { return d.FriendlyName ?? ""; } catch { return ""; }
+        if (d == null) return "";
+        string id;
+        try { id = d.ID; } catch { return ""; }
+        if (_friendlyCache.TryGetValue(id, out var cached)) return cached;
+        string name;
+        try { name = d.FriendlyName ?? ""; } catch { name = ""; }
+        _friendlyCache[id] = name;
+        return name;
     }
 
     /// <summary>"扬声器 (EDIFIER M30)" → "EDIFIER M30" so it fits the compact chip.</summary>
@@ -612,7 +630,7 @@ public partial class MainWindow : Window
         if (_loading || SpkPct is null) return;
         SpkPct.Text = $"{(int)Math.Round(e.NewValue)}%";
         var dev = _audio.DefaultOutput();
-        AudioService.SetVolume(dev, e.NewValue);
+        _audio.SetVolume(dev, e.NewValue);
     }
 
     private void MicSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -620,14 +638,14 @@ public partial class MainWindow : Window
         if (_loading || MicPct is null) return;
         MicPct.Text = $"{(int)Math.Round(e.NewValue)}%";
         var dev = _audio.DefaultInput();
-        AudioService.SetVolume(dev, e.NewValue);
+        _audio.SetVolume(dev, e.NewValue);
     }
 
     private void SpkMute_Click(object sender, RoutedEventArgs e)
     {
         var dev = _audio.DefaultOutput();
         if (dev == null) return;
-        AudioService.SetMute(dev, !AudioService.GetMute(dev));
+        _audio.SetMute(dev, !_audio.GetMute(dev));
         Refresh();
     }
 
@@ -635,7 +653,7 @@ public partial class MainWindow : Window
     {
         var dev = _audio.DefaultInput();
         if (dev == null) return;
-        AudioService.SetMute(dev, !AudioService.GetMute(dev));
+        _audio.SetMute(dev, !_audio.GetMute(dev));
         Refresh();
     }
 
