@@ -19,10 +19,12 @@
         SnapsToDevicePixels="True"
         Opacity="0">
   <!-- Compact volume readout that pops up above the tray icon while scrolling the wheel:
-       speaker glyph · filled track · plain number, laid out like the native Windows volume OSD. -->
+       speaker glyph · filled track · plain number, laid out like the native Windows volume OSD.
+       The colours are fixed to the light look so the readout stays identical over the desktop,
+       over full-screen apps and in dark mode (no DynamicResource palette switching here). -->
   <Grid Margin="8" IsHitTestVisible="False">
     <Border Height="47"
-            Background="{DynamicResource OsdBrush}"
+            Background="#D7D7D7"
             CornerRadius="9">
       <Border.RenderTransform>
         <TranslateTransform x:Name="Slide" Y="0"/>
@@ -41,20 +43,20 @@
 
         <TextBlock x:Name="Glyph" Grid.Column="0" Text="&#xE767;"
                    FontFamily="{StaticResource GlyphFont}" FontSize="16"
-                   Foreground="{DynamicResource OsdInkBrush}"
+                   Foreground="#191919"
                    HorizontalAlignment="Left" VerticalAlignment="Center"/>
 
         <Grid x:Name="TrackBar" Grid.Column="2" Height="5" VerticalAlignment="Center">
           <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
-                  Background="{DynamicResource OsdTrackBrush}"/>
+                  Background="#ABABAD"/>
           <Border x:Name="Fill" Height="4" CornerRadius="2" Width="0"
                   HorizontalAlignment="Left" VerticalAlignment="Center"
-                  Background="{DynamicResource OsdFillBrush}"/>
+                  Background="#2E7CD6"/>
         </Grid>
 
         <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="20"
                    FontSize="15" FontWeight="Medium"
-                   Foreground="{DynamicResource OsdInkBrush}"
+                   Foreground="#191919"
                    TextAlignment="Right" VerticalAlignment="Center"/>
       </Grid>
     </Border>

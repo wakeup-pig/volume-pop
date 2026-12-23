@@ -20,21 +20,21 @@ public enum TrayMiddleAction
 
 public class AppSettings
 {
-    /// <summary>3 = tray middle click / wheel step / device toast / only-playing filter.</summary>
+    /// <summary>4 = volume OSD switch (removed the "only playing apps" filter).</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     public bool AutoStart { get; set; } = true;
     public bool HideSystemSounds { get; set; } = true;
     /// <summary>Hide Wallpaper Engine (wallpaper32.exe) rows; it rarely plays audio.</summary>
     public bool HideWallpaper { get; set; } = true;
-    /// <summary>Only list applications that are currently playing audio.</summary>
-    public bool OnlyPlayingApps { get; set; }
 
     /// <summary>Mouse wheel step in percent (1–5, factory default 3).</summary>
     public int WheelStep { get; set; } = 3;
     /// <summary>Action for a middle click on the tray icon (factory default: toggle mute).</summary>
     public TrayMiddleAction TrayMiddleClick { get; set; } = TrayMiddleAction.ToggleMute;
+    /// <summary>Show the floating volume bar when the tray wheel / middle click changes the volume.</summary>
+    public bool ShowVolumeOsd { get; set; } = true;
     /// <summary>Show a bottom-right notification when the default speaker / microphone changes.</summary>
     public bool DeviceSwitchToast { get; set; }
 

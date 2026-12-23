@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -9,8 +8,9 @@ using System.Windows.Threading;
 namespace VolumePop;
 
 /// <summary>
-/// Bottom-right notification card listing the current speaker and microphone after the default
-/// output or input device changes. Shown only when the "设备切换提示" setting is on; never steals focus.
+/// Bottom-right pill that names the speaker or microphone just switched to. Same look as the volume
+/// OSD (208 × 47, light surface, glyph + text). Shown only when the "设备切换提示" setting is on and
+/// only for the side that changed; never steals focus.
 /// </summary>
 public partial class DeviceToastWindow : Window
 {
@@ -35,12 +35,10 @@ public partial class DeviceToastWindow : Window
         };
     }
 
-    public void ShowDevices(string outputName, bool outputChanged, string inputName, bool inputChanged, bool avoidPanel)
+    /// <summary>Shows one device: <paramref name="isInput"/> picks the microphone glyph, otherwise the speaker.</summary>
+    public void ShowDevice(string name, bool isInput, bool avoidPanel)
     {
-        // Only the side that actually changed is listed, so each toast is a single clean row.
-        bool showOut = outputChanged && !string.IsNullOrWhiteSpace(outputName);
-        bool showIn = inputChanged && !string.IsNullOrWhiteSpace(inputName);
-        if (!showOut && !showIn) return;
+        if (string.IsNullOrWhiteSpace(name)) return;
 
         _gen++;
         _hiding = false;
@@ -48,16 +46,8 @@ public partial class DeviceToastWindow : Window
 
         bool wasVisible = IsVisible && Opacity > 0.99;
 
-        OutRow.Visibility = showOut ? Visibility.Visible : Visibility.Collapsed;
-        InRow.Visibility = showIn ? Visibility.Visible : Visibility.Collapsed;
-        OutRow.Margin = showOut && showIn ? new Thickness(0, 0, 0, 8) : new Thickness(0);
-        OutName.Text = outputName;
-        InName.Text = inputName;
-
-        var accent = TryFindResource("AccentBrush") as SolidColorBrush ?? new SolidColorBrush(Color.FromRgb(0x1A, 0x6F, 0xD0));
-        var soft = new SolidColorBrush(Color.FromArgb(0x24, accent.Color.R, accent.Color.G, accent.Color.B));
-        OutBadge.Background = soft;
-        InBadge.Background = soft;
+        Glyph.Text = isInput ? "\uE720" : "\uE767";
+        DeviceName.Text = name;
 
         var wa = SystemParameters.WorkArea;
         double left = wa.Right - Width - (avoidPanel ? PanelReserve : 0) - (avoidPanel ? 0 : 2);
@@ -66,6 +56,8 @@ public partial class DeviceToastWindow : Window
         if (!wasVisible)
         {
             Opacity = 0;
+            Slide.BeginAnimation(TranslateTransform.YProperty, null);
+            Slide.Y = 0;
             Left = Math.Round(left);
             Top = wa.Bottom - 120;
             Show();
@@ -73,11 +65,11 @@ public partial class DeviceToastWindow : Window
             Left = Math.Round(left);
             Top = Math.Round(wa.Bottom - ActualHeight - 2);
 
-            BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(160))
+            BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(150))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
             });
-            Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(210))
+            Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(190))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
             });
@@ -110,7 +102,7 @@ public partial class DeviceToastWindow : Window
         _hiding = true;
         int gen = ++_gen;
 
-        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(190))
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
@@ -123,7 +115,7 @@ public partial class DeviceToastWindow : Window
             Hide();
         };
         BeginAnimation(OpacityProperty, fade);
-        Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 6, TimeSpan.FromMilliseconds(190))
+        Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 6, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         });

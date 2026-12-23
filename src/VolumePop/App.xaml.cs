@@ -45,6 +45,7 @@ public partial class App : Application
         MainWindow = _window;
 
         CreateTray();
+        _window.TrayCenterX = () => _tray?.IconCenterX();
         SyncTrayFromDevice();
 
         try
@@ -56,6 +57,10 @@ public partial class App : Application
         // Optional command line: --show opens the panel right away (handy for testing).
         if (e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase)))
             _window.ShowNearTray();
+
+        // Warm audio / session / render caches once the UI is idle so the first open is instant.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            new Action(() => _window?.WarmUp()));
     }
 
     private void CreateTray()

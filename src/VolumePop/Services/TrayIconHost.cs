@@ -177,6 +177,27 @@ public sealed class TrayIconHost : IDisposable
         return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
+    /// <summary>
+    /// Horizontal centre of the tray icon in physical screen pixels (null when the icon is not in the
+    /// notification area right now, e.g. inside the overflow flyout).
+    /// </summary>
+    public double? IconCenterX()
+    {
+        if (_disposed) return null;
+        try
+        {
+            var id = new NativeMethods.NOTIFYICONIDENTIFIER
+            {
+                cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
+                hWnd = _hwnd,
+                uID = TrayId
+            };
+            if (NativeMethods.Shell_NotifyIconGetRect(ref id, out var r) != 0) return null;
+            return (r.left + r.right) / 2.0;
+        }
+        catch { return null; }
+    }
+
     private bool IsOverIcon(NativeMethods.POINT pt)
     {
         var id = new NativeMethods.NOTIFYICONIDENTIFIER

@@ -173,15 +173,6 @@
                   <ToggleButton x:Name="HideWallpaperSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                 Click="HideWallpaperSwitch_Click"/>
                 </Grid>
-                <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                <Grid Height="54" Margin="12,0,11,0">
-                  <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="仅显示正在发声的应用" FontSize="13" Foreground="{DynamicResource InkBrush}"/>
-                    <TextBlock Text="没有在播放声音的应用不再列出" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}" Margin="0,2,0,0"/>
-                  </StackPanel>
-                  <ToggleButton x:Name="OnlyPlayingSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
-                                Click="OnlyPlayingSwitch_Click"/>
-                </Grid>
               </StackPanel>
             </Border>
 
@@ -190,11 +181,8 @@
 
             <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
               <StackPanel>
-                <Grid Height="52" Margin="12,0,10,0">
-                  <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="滚轮步长" FontSize="13" Foreground="{DynamicResource InkBrush}"/>
-                    <TextBlock x:Name="WheelStepHint" Text="每格滚动调整 3% 音量" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}" Margin="0,2,0,0"/>
-                  </StackPanel>
+                <Grid Height="48" Margin="12,0,10,0">
+                  <TextBlock Text="滚轮每格调整音量" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                   <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="{DynamicResource SlotBrush}" CornerRadius="7" Padding="2">
                     <StackPanel Orientation="Horizontal">
                       <RadioButton x:Name="Step1" Content="1%" Tag="1" Style="{StaticResource SegmentStyle}" GroupName="WheelStep" Checked="WheelStep_Checked"/>
@@ -206,7 +194,7 @@
                   </Border>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                <TextBlock Text="鼠标中键单击托盘图标" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="12,9,0,3"/>
+                <TextBlock Text="鼠标中键单击托盘图标" FontSize="13" Foreground="{DynamicResource InkBrush}" Margin="12,10,0,2"/>
                 <RadioButton x:Name="MiddleNoneItem" Content="不执行操作" Tag="None" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                 <RadioButton x:Name="MiddleMuteItem" Content="静音 / 取消静音" Tag="ToggleMute" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                 <RadioButton x:Name="MiddleNextItem" Content="切换到下一输出设备" Tag="NextOutput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
@@ -218,15 +206,19 @@
             <TextBlock Text="通知" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="2,12,0,5"/>
 
             <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
-              <Grid Height="54" Margin="12,0,11,0">
-                <StackPanel VerticalAlignment="Center" Margin="0,0,50,0">
-                  <TextBlock Text="设备切换提示" FontSize="13" Foreground="{DynamicResource InkBrush}"/>
-                  <TextBlock Text="切换扬声器或麦克风时，在右下角提示当前设备" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}" Margin="0,2,0,0"
-                             TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-                <ToggleButton x:Name="DeviceToastSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
-                              Click="DeviceToastSwitch_Click"/>
-              </Grid>
+              <StackPanel>
+                <Grid Height="44" Margin="12,0,11,0">
+                  <TextBlock Text="音量调节提示" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                  <ToggleButton x:Name="VolumeOsdSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                Click="VolumeOsdSwitch_Click"/>
+                </Grid>
+                <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
+                <Grid Height="44" Margin="12,0,11,0">
+                  <TextBlock Text="设备切换提示" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                  <ToggleButton x:Name="DeviceToastSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                Click="DeviceToastSwitch_Click"/>
+                </Grid>
+              </StackPanel>
             </Border>
 
             <!-- ===== reset ===== -->
@@ -245,7 +237,7 @@
     </Border>
 
     <!-- ============ device dropdown (always opens upward) ============ -->
-    <Popup x:Name="DevicePopup" Placement="Top" AllowsTransparency="True" StaysOpen="False"
+    <Popup x:Name="DevicePopup" Placement="Top" AllowsTransparency="True" StaysOpen="True"
            PopupAnimation="None" VerticalOffset="-6" Closed="DevicePopup_Closed">
       <Border x:Name="MenuBorder" Background="{DynamicResource CardBrush}" CornerRadius="8" Padding="0,5" Margin="10" Opacity="0">
         <Border.RenderTransform>

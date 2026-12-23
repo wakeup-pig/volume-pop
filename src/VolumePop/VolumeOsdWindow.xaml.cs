@@ -33,7 +33,12 @@ public partial class VolumeOsdWindow : Window
         };
     }
 
-    public void ShowVolume(double percent, bool muted)
+    /// <summary>
+    /// Shows the readout centred on <paramref name="anchorScreenX"/> (the tray icon in physical
+    /// screen pixels) so it never drifts sideways with the pointer; falls back to the pointer when
+    /// the icon has no rectangle (e.g. inside the overflow flyout).
+    /// </summary>
+    public void ShowVolume(double percent, bool muted, double? anchorScreenX = null)
     {
         percent = Math.Clamp(percent, 0.0, 100.0);
         int gen = ++_gen;
@@ -44,10 +49,13 @@ public partial class VolumeOsdWindow : Window
         bool animateIn = !wasVisible || Opacity < 0.99;
 
         double w = Width;
-        if (GetCursorPos(out var pt))
+        double? screenX = anchorScreenX;
+        if (!screenX.HasValue && GetCursorPos(out var pt)) screenX = pt.X;
+        if (screenX.HasValue)
         {
             var wa = SystemParameters.WorkArea;
-            double left = Math.Clamp(pt.X - w / 2.0, wa.Left + 8, wa.Right - w - 8);
+            double center = DipsX(screenX.Value);
+            double left = Math.Clamp(center - w / 2.0, wa.Left + 8, wa.Right - w - 8);
             Left = Math.Round(left);
         }
 
@@ -101,6 +109,18 @@ public partial class VolumeOsdWindow : Window
 
         _hideTimer.Interval = VisibleTime;
         _hideTimer.Start();
+    }
+
+    /// <summary>Converts a physical screen X coordinate into the window's device-independent units.</summary>
+    private double DipsX(double screenPx)
+    {
+        try
+        {
+            double scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
+            if (scale > 0.1) return screenPx / scale;
+        }
+        catch { }
+        return screenPx;
     }
 
     private void BeginHide()

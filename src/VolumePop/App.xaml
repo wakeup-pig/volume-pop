@@ -31,6 +31,7 @@
     <SolidColorBrush x:Key="OsdInkBrush" Color="#191919"/>
     <SolidColorBrush x:Key="OsdTrackBrush" Color="#ABABAD"/>
     <SolidColorBrush x:Key="OsdFillBrush" Color="#2E7CD6"/>
+    <SolidColorBrush x:Key="LivePeakBrush" Color="#005A9E"/>
 
     <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei</FontFamily>
     <FontFamily x:Key="GlyphFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>

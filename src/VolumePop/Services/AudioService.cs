@@ -206,7 +206,7 @@ public class AudioService
     /// Idle background helpers without any window (e.g. a lighting service holding a silent session)
     /// are skipped, mirroring the Windows volume mixer.
     /// </summary>
-    public List<SessionInfo> GetSessions(MMDevice device, bool includeSystem, bool hideWallpaper, int selfPid, bool onlyPlaying = false)
+    public List<SessionInfo> GetSessions(MMDevice device, bool includeSystem, bool hideWallpaper, int selfPid)
     {
         var found = new Dictionary<string, (AudioSessionControl control, bool active, int pid, bool isSystem, AppIdentity? id)>(StringComparer.OrdinalIgnoreCase);
         var list = new List<SessionInfo>();
@@ -244,7 +244,6 @@ public class AudioService
                     if (!includeSystem) continue;
                     string sysKey = "sys";
                     bool sysActive = state == AudioSessionState.AudioSessionStateActive;
-                    if (onlyPlaying && !sysActive) continue;
                     if (!found.TryGetValue(sysKey, out var prevSys) || (sysActive && !prevSys.active))
                         found[sysKey] = (session, sysActive, 0, true, null);
                     continue;
@@ -263,7 +262,6 @@ public class AudioService
                 if (identity.Key == "pid:" + selfPid) continue;
 
                 bool active = state == AudioSessionState.AudioSessionStateActive;
-                if (onlyPlaying && !active) continue;
                 if (identity.IsWallpaper && hideWallpaper) continue;
 
                 // Idle background helper (service / hidden helper) without any window: the native
@@ -310,6 +308,18 @@ public class AudioService
             return string.Compare(a.DisplayName, b.DisplayName, StringComparison.CurrentCultureIgnoreCase);
         });
         return list;
+    }
+
+    /// <summary>Live peak level (0..1) of one audio session; null when it cannot be read.</summary>
+    public static float? TryGetPeak(AudioSessionControl? session)
+    {
+        try
+        {
+            if (session == null) return null;
+            float peak = session.AudioMeterInformation.MasterPeakValue;
+            return float.IsFinite(peak) ? Math.Clamp(peak, 0f, 1f) : null;
+        }
+        catch { return null; }
     }
 
     private static bool IsSystemSession(AudioSessionControl session)
