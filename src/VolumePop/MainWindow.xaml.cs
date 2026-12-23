@@ -15,7 +15,10 @@ namespace VolumePop;
 public partial class MainWindow : Window
 {
     private const int WheelStep = 5;
-    private const double SlideDistance = 34;   // px the flyout travels during the open / close animation
+    private const double SlideDistance = 36;   // px the flyout travels during the open / close animation
+    // Native-feeling motion: long, soft landing (sine ease-out) and a gentle start when leaving.
+    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(380);
+    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(300);
     private const string RepoReleasesUrl = "https://github.com/wakeup-pig/volume-pop/releases";
 
     private readonly SettingsService _settings;
@@ -201,9 +204,9 @@ public partial class MainWindow : Window
         Topmost = true;
 
         double from = wasVisible ? currentY : SlideDistance;
-        var slide = new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(260))
+        var slide = new DoubleAnimation(from, 0, OpenDuration)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
         };
         slide.Completed += (_, _) =>
         {
@@ -272,9 +275,9 @@ public partial class MainWindow : Window
         // Slide down behind the taskbar's top edge; the window clips the card as it leaves.
         CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         double from = CardSlide.Y;
-        var slide = new DoubleAnimation(from, SlideDistance, TimeSpan.FromMilliseconds(190))
+        var slide = new DoubleAnimation(from, SlideDistance, CloseDuration)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseIn }
         };
         slide.Completed += (_, _) =>
         {
@@ -955,13 +958,13 @@ public partial class MainWindow : Window
         MenuBorder.Opacity = 0;
         DevicePopup.IsOpen = true;
 
-        var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(210))
+        var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
         };
-        var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(170))
+        var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(220))
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
         };
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
         MenuBorder.BeginAnimation(OpacityProperty, fade);
@@ -1048,9 +1051,9 @@ public partial class MainWindow : Window
             SettingsPanel.Opacity = 0;
             SettingsSlide.X = 22;
 
-            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(190))
+            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(240))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
             };
             fadeIn.Completed += (_, _) =>
             {
@@ -1058,9 +1061,9 @@ public partial class MainWindow : Window
                 SettingsPanel.BeginAnimation(OpacityProperty, null);
                 SettingsPanel.Opacity = 1;
             };
-            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220))
+            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(300))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
             };
             SettingsPanel.BeginAnimation(OpacityProperty, fadeIn);
             SettingsSlide.BeginAnimation(TranslateTransform.XProperty, slideIn);
@@ -1103,9 +1106,9 @@ public partial class MainWindow : Window
             MainPanel.Opacity = 0;
             MainSlide.X = -18;
 
-            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))
+            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(230))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
             };
             fadeIn.Completed += (_, _) =>
             {
@@ -1113,9 +1116,9 @@ public partial class MainWindow : Window
                 MainPanel.BeginAnimation(OpacityProperty, null);
                 MainPanel.Opacity = 1;
             };
-            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(200))
+            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
             };
             MainPanel.BeginAnimation(OpacityProperty, fadeIn);
             MainSlide.BeginAnimation(TranslateTransform.XProperty, slideIn);
