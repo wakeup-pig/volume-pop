@@ -36,8 +36,7 @@ public partial class MainWindow : Window
     private bool _refreshing;
     private bool _loadingSettings;
     private bool _allowClose;
-    private bool _spkDragging;
-    private bool _micDragging;
+    private bool _spkDragging;    private bool _micDragging;
     private bool _resetDialogOpen;
     private FrameworkElement? _menuAnchor;
     private string? _lastSpkName, _lastMicName, _lastSpkTip, _lastMicTip;
@@ -155,12 +154,65 @@ public partial class MainWindow : Window
                 MicSlider.Value = Math.Clamp(MicSlider.Value + (e.Delta > 0 ? WheelStep : -WheelStep), 0, 100);
         };
 
-        SpkSlider.PreviewMouseLeftButtonDown += (_, _) => _spkDragging = true;
-        SpkSlider.PreviewMouseLeftButtonUp += (_, _) => _spkDragging = false;
-        SpkSlider.LostMouseCapture += (_, _) => _spkDragging = false;
-        MicSlider.PreviewMouseLeftButtonDown += (_, _) => _micDragging = true;
-        MicSlider.PreviewMouseLeftButtonUp += (_, _) => _micDragging = false;
-        MicSlider.LostMouseCapture += (_, _) => _micDragging = false;
+        WireSliderDrag(SpkSlider, dragging => _spkDragging = dragging);
+        WireSliderDrag(MicSlider, dragging => _micDragging = dragging);
+    }
+
+    /// <summary>
+    /// Native-like slider dragging: pressing anywhere on the track moves the thumb to the pointer and
+    /// keeps following it smoothly until release (WPF's built-in track click only jumps once and then
+    /// ignores the drag, which made the volume change in steps).
+    /// </summary>
+    private static void WireSliderDrag(Slider slider, Action<bool> setDragging)
+    {
+        const double thumbSize = 18.0;
+        bool dragging = false;
+        double grabOffset = 0;
+
+        double Travel() => Math.Max(1.0, slider.ActualWidth - thumbSize);
+        double XOf(double value) => thumbSize / 2 + (value - slider.Minimum) / Math.Max(1e-6, slider.Maximum - slider.Minimum) * Travel();
+        double ValueAt(double x) => Math.Clamp((x - thumbSize / 2) / Travel() * (slider.Maximum - slider.Minimum) + slider.Minimum, slider.Minimum, slider.Maximum);
+
+        void End(bool releaseCapture)
+        {
+            if (!dragging) return;
+            dragging = false;
+            setDragging(false);
+            if (releaseCapture && slider.IsMouseCaptured) slider.ReleaseMouseCapture();
+        }
+
+        slider.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (!slider.IsEnabled) return;
+            double px = e.GetPosition(slider).X;
+            double thumbX = XOf(slider.Value);
+            // pressing the knob keeps the grab point; pressing the track centres the knob on the pointer
+            grabOffset = Math.Abs(px - thumbX) <= thumbSize / 2 + 1.5 ? px - thumbX : 0;
+            dragging = true;
+            setDragging(true);
+            slider.CaptureMouse();
+            slider.Value = Math.Round(ValueAt(px - grabOffset));
+            e.Handled = true;
+        };
+        slider.PreviewMouseMove += (_, e) =>
+        {
+            if (!dragging) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                End(true);
+                return;
+            }
+            slider.Value = Math.Round(ValueAt(e.GetPosition(slider).X - grabOffset));
+            e.Handled = true;
+        };
+        slider.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!dragging) return;
+            End(true);
+            e.Handled = true;
+        };
+        slider.LostMouseCapture += (_, _) => End(false);
+        slider.IsEnabledChanged += (_, _) => End(true);
     }
 
     /* ================= show / hide ================= */
@@ -230,6 +282,37 @@ public partial class MainWindow : Window
         // (which already started the close); treat that click as "close", not "open again".
         if (Environment.TickCount64 - _lastAutoHideTick < 280) return;
         ShowNearTray();
+    }
+
+    /// <summary>
+    /// Called by the endpoint notification callback the moment the default output volume / mute
+    /// changes from anywhere (system slider, media keys, other mixers), so the open flyout follows
+    /// smoothly instead of stepping once per second.
+    /// </summary>
+    public void OnDefaultOutputVolumeChanged(bool muted, double volumePercent)
+    {
+        if (!IsVisible || _closing) return;
+        try
+        {
+            SetDeviceMute(SpkGlyph, SpkMuteBtn, ref _lastSpkMuted, muted, "\uE767", "\uE74F");
+            if (_spkDragging) return; // our own slider already tracks the pointer
+            _loading = true;
+            try
+            {
+                double v = Math.Clamp(volumePercent, 0.0, 100.0);
+                if (Math.Abs(SpkSlider.Value - v) > 0.01) SpkSlider.Value = v;
+                string pct = $"{(int)Math.Round(v)}%";
+                if (SpkPct.Text != pct) SpkPct.Text = pct;
+            }
+            finally { _loading = false; }
+        }
+        catch { }
+    }
+
+    /// <summary>Re-read the device state right away (e.g. after the default output device changed).</summary>
+    public void RefreshNow()
+    {
+        if (IsVisible && !_closing) Refresh(force: true);
     }
 
     public void ToggleSpeakerMuteFromTray()
@@ -709,9 +792,7 @@ public partial class MainWindow : Window
             pct.Text = $"{(int)Math.Round(e.NewValue)}%";
             ApplyAppVolume(row);
         };
-        slider.PreviewMouseLeftButtonDown += (_, _) => row.Dragging = true;
-        slider.PreviewMouseLeftButtonUp += (_, _) => row.Dragging = false;
-        slider.LostMouseCapture += (_, _) => row.Dragging = false;
+        WireSliderDrag(slider, dragging => row.Dragging = dragging);
 
         root.PreviewMouseWheel += (_, e) =>
         {

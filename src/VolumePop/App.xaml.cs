@@ -104,9 +104,29 @@ public partial class App : Application
         try { Dispatcher.BeginInvoke(SyncTrayFromDevice); } catch { }
     }
 
+    private bool _volumeNotifyQueued;
+    private bool _pendingMuted;
+    private double _pendingVolume;
+
     private void Volume_OnVolumeNotification(AudioVolumeNotificationData data)
     {
-        try { Dispatcher.BeginInvoke(new Action(() => SetTrayVolume(data.Muted, data.MasterVolume * 100.0))); } catch { }
+        // Coalesce bursts (dragging a system slider / holding a volume key): one UI update per frame.
+        _pendingMuted = data.Muted;
+        _pendingVolume = Math.Clamp(data.MasterVolume * 100.0, 0.0, 100.0);
+        if (_volumeNotifyQueued) return;
+        _volumeNotifyQueued = true;
+        try
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _volumeNotifyQueued = false;
+                bool muted = _pendingMuted;
+                double volume = _pendingVolume;
+                SetTrayVolume(muted, volume);
+                _window?.OnDefaultOutputVolumeChanged(muted, volume);
+            }));
+        }
+        catch { _volumeNotifyQueued = false; }
     }
 
     private void SyncTrayFromDevice()
@@ -118,6 +138,7 @@ public partial class App : Application
             double? volume = Audio.TryGetVolume(dev);
             HookDefaultOutput(dev);
             if (muted.HasValue && volume.HasValue) SetTrayVolume(muted.Value, volume.Value);
+            _window?.RefreshNow();
         }
         catch { }
     }
