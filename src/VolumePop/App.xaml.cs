@@ -17,7 +17,7 @@ public partial class App : Application
     private bool _hasTrayVolume;
     private bool _trayMuted;
     private int _trayLevel = -1;
-    private string _trayTip = string.Empty;
+    private string _trayTip = string.Empty; // desired tooltip; hidden while a popup (panel / OSD) covers the tray
 
     public SettingsService Settings { get; private set; } = null!;
     public AudioService Audio { get; private set; } = null!;
@@ -46,6 +46,8 @@ public partial class App : Application
 
         CreateTray();
         _window.TrayCenterX = () => _tray?.IconCenterX();
+        _window.OsdVisibilityChanged += ApplyTrayTip;
+        _window.IsVisibleChanged += (_, _) => ApplyTrayTip();
         SyncTrayFromDevice();
 
         try
@@ -201,8 +203,22 @@ public partial class App : Application
             if (tip != _trayTip)
             {
                 _trayTip = tip;
-                _tray?.SetToolTip(tip);
+                ApplyTrayTip();
             }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// The Explorer tooltip for the tray icon always draws on top of every window, so while the big
+    /// panel or the volume OSD is visible the tooltip is cleared and restored once both are gone.
+    /// </summary>
+    private void ApplyTrayTip()
+    {
+        try
+        {
+            bool suppress = _window is { IsVisible: true } || _window is { OsdVisible: true };
+            _tray?.SetToolTip(suppress ? string.Empty : _trayTip);
         }
         catch { }
     }

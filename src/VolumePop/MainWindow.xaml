@@ -142,12 +142,15 @@
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto"/>
               <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <Button x:Name="BackBtn" Grid.Column="0" Style="{StaticResource BackButtonStyle}" Click="BackBtn_Click" ToolTip="返回">
               <TextBlock Text="&#xE72B;" FontFamily="{StaticResource GlyphFont}" FontSize="12" Foreground="{DynamicResource InkBrush}"/>
             </Button>
             <TextBlock Grid.Column="1" Text="设置" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}"
                        VerticalAlignment="Center" Margin="8,0,0,0"/>
+            <Button x:Name="ResetBtn" Grid.Column="2" Content="恢复默认" Style="{StaticResource LinkButtonStyle}" Foreground="#C42B1C"
+                    Click="Reset_Click" ToolTip="恢复默认设置" VerticalAlignment="Center" Margin="0,0,2,0"/>
           </Grid>
 
           <StackPanel Margin="14,0,12,12">
@@ -195,7 +198,6 @@
                 </Grid>
                 <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
                 <TextBlock Text="鼠标中键单击托盘图标" FontSize="13" Foreground="{DynamicResource InkBrush}" Margin="12,10,0,2"/>
-                <RadioButton x:Name="MiddleNoneItem" Content="不执行操作" Tag="None" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                 <RadioButton x:Name="MiddleMuteItem" Content="静音 / 取消静音" Tag="ToggleMute" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                 <RadioButton x:Name="MiddleNextItem" Content="切换到下一输出设备" Tag="NextOutput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                 <Border Height="6"/>
@@ -221,25 +223,35 @@
               </StackPanel>
             </Border>
 
-            <!-- ===== reset ===== -->
-            <TextBlock Text="重置" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="2,12,0,5"/>
-
-            <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
-              <Grid Height="44" Margin="12,0,7,0">
-                <TextBlock Text="恢复默认设置" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
-                <Button Content="重置" Style="{StaticResource LinkButtonStyle}" Foreground="#C42B1C" Click="Reset_Click"
-                        VerticalAlignment="Center" HorizontalAlignment="Right"/>
-              </Grid>
-            </Border>
           </StackPanel>
         </StackPanel>
+
+        <!-- ============ in-panel confirmation overlay (replaces the native message box) ============ -->
+        <Border x:Name="ConfirmLayer" Visibility="Collapsed" Background="#59000000" CornerRadius="9">
+          <Border Width="272" Background="{DynamicResource CardBrush}" CornerRadius="8" Padding="16,14,16,12"
+                  HorizontalAlignment="Center" VerticalAlignment="Center">
+            <StackPanel>
+              <TextBlock x:Name="ConfirmTitle" Text="恢复默认设置？" FontSize="14" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkBrush}"/>
+              <TextBlock x:Name="ConfirmBody" Text="会重置所有开关、托盘与通知选项，以及为各输出设备记忆的应用音量配置。"
+                         FontSize="12" Foreground="{DynamicResource SubTextBrush}" TextWrapping="Wrap"
+                         LineHeight="18" Margin="0,7,0,14"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="ConfirmCancelBtn" Content="取消" Style="{StaticResource DialogButtonStyle}"
+                        Click="CancelReset_Click" Margin="0,0,8,0"/>
+                <Button x:Name="ConfirmResetBtn" Content="恢复默认" Style="{StaticResource DialogDangerStyle}"
+                        Click="ConfirmReset_Click"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Border>
       </Grid>
     </Border>
 
     <!-- ============ device dropdown (always opens upward) ============ -->
     <Popup x:Name="DevicePopup" Placement="Top" AllowsTransparency="True" StaysOpen="True"
            PopupAnimation="None" VerticalOffset="-6" Closed="DevicePopup_Closed">
-      <Border x:Name="MenuBorder" Background="{DynamicResource CardBrush}" CornerRadius="8" Padding="0,5" Margin="10" Opacity="0">
+      <Border x:Name="MenuBorder" Background="{DynamicResource CardBrush}" CornerRadius="8" Padding="0,4" Margin="10" Opacity="0">
         <Border.RenderTransform>
           <TranslateTransform x:Name="MenuSlide" Y="0"/>
         </Border.RenderTransform>

@@ -18,6 +18,9 @@ public partial class VolumeOsdWindow : Window
     private int _gen;
     private bool _hiding;
 
+    /// <summary>Raised when the OSD becomes visible or fully hides (the tray tooltip stays quiet meanwhile).</summary>
+    public event Action? VisibleChanged;
+
     public VolumeOsdWindow()
     {
         InitializeComponent();
@@ -109,6 +112,7 @@ public partial class VolumeOsdWindow : Window
 
         _hideTimer.Interval = VisibleTime;
         _hideTimer.Start();
+        if (!wasVisible) VisibleChanged?.Invoke();
     }
 
     /// <summary>Converts a physical screen X coordinate into the window's device-independent units.</summary>
@@ -141,6 +145,7 @@ public partial class VolumeOsdWindow : Window
             Opacity = 0;
             _hiding = false;
             Hide();
+            VisibleChanged?.Invoke();
         };
         BeginAnimation(OpacityProperty, fade);
         Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(0, 6, TimeSpan.FromMilliseconds(180))
@@ -149,13 +154,17 @@ public partial class VolumeOsdWindow : Window
         });
     }
 
-    /// <summary>Hides immediately (used when the app exits).</summary>
+    /// <summary>Hides immediately (panel opened, switch turned off, or the app exits).</summary>
     public void CloseNow()
     {
+        bool was = IsVisible;
         _hideTimer.Stop();
         _gen++;
         _hiding = false;
+        BeginAnimation(OpacityProperty, null);
+        Opacity = 0;
         Hide();
+        if (was) VisibleChanged?.Invoke();
     }
 
     /* ================= Win32 ================= */

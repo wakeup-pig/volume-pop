@@ -86,9 +86,11 @@ public sealed class TrayIconHost : IDisposable
         Modify(NIF_ICON);
     }
 
-    public void SetToolTip(string tip)
+    /// <summary>Sets the hover tooltip; an empty string clears it (no tooltip at all).</summary>
+    public void SetToolTip(string? tip)
     {
-        if (_disposed || string.IsNullOrEmpty(tip) || tip == _tip) return;
+        tip ??= string.Empty;
+        if (_disposed || tip == _tip) return;
         _tip = tip;
         Modify(NIF_TIP | NIF_SHOWTIP);
     }

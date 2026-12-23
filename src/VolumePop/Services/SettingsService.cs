@@ -20,9 +20,9 @@ public enum TrayMiddleAction
 
 public class AppSettings
 {
-    /// <summary>4 = volume OSD switch (removed the "only playing apps" filter).</summary>
+    /// <summary>5 = device-switch toast defaults to ON; middle-click always acts (no "do nothing").</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     public bool AutoStart { get; set; } = true;
     public bool HideSystemSounds { get; set; } = true;
@@ -36,7 +36,7 @@ public class AppSettings
     /// <summary>Show the floating volume bar when the tray wheel / middle click changes the volume.</summary>
     public bool ShowVolumeOsd { get; set; } = true;
     /// <summary>Show a bottom-right notification when the default speaker / microphone changes.</summary>
-    public bool DeviceSwitchToast { get; set; }
+    public bool DeviceSwitchToast { get; set; } = true;
 
     /// <summary>Desktop / Start-menu shortcuts were created for <see cref="ShortcutExe"/>.</summary>
     public bool ShortcutsCreated { get; set; }
@@ -106,7 +106,9 @@ public class SettingsService
                 {
                     Current.SchemaVersion = AppSettings.CurrentSchemaVersion;
                     if (Current.WheelStep < 1 || Current.WheelStep > 5) Current.WheelStep = 3;
-                    if (!Enum.IsDefined(Current.TrayMiddleClick)) Current.TrayMiddleClick = TrayMiddleAction.ToggleMute;
+                    // v5: middle click always does something; the retired "do nothing" option becomes mute.
+                    if (Current.TrayMiddleClick == TrayMiddleAction.None || !Enum.IsDefined(Current.TrayMiddleClick))
+                        Current.TrayMiddleClick = TrayMiddleAction.ToggleMute;
                     Save();
                 }
             }

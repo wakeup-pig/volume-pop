@@ -19,8 +19,8 @@ public partial class MainWindow : Window
     private const double SlideExtra = 11;
     private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(300);
-    private static readonly TimeSpan PageHeightDuration = TimeSpan.FromMilliseconds(360);
-    private static readonly TimeSpan PageHeightBackDuration = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan PageHeightDuration = TimeSpan.FromMilliseconds(280);
+    private static readonly TimeSpan PageHeightBackDuration = TimeSpan.FromMilliseconds(240);
 
     /// <summary>Wheel step in percent (1–5), configurable in settings; factory default 3.</summary>
     private int WheelStep => Math.Clamp(_settings.Current.WheelStep, 1, 5);
@@ -38,6 +38,11 @@ public partial class MainWindow : Window
     /// <summary>Screen X (physical pixels) of the tray icon; the volume OSD centres on it.</summary>
     public Func<double?>? TrayCenterX { get; set; }
 
+    /// <summary>Raised when the volume OSD shows or hides (the tray tooltip yields to it).</summary>
+    public event Action? OsdVisibilityChanged;
+
+    public bool OsdVisible => _osd.IsVisible;
+
     private readonly Dictionary<string, AppRow> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _order = new();
 
@@ -49,9 +54,12 @@ public partial class MainWindow : Window
     private bool _loadingSettings;
     private bool _allowClose;
     private bool _spkDragging;    private bool _micDragging;
-    private bool _resetDialogOpen;
+    private bool _menuClosing;
+    private int _menuGen;
+    private int _sizeGen;
+    private double _settingsHeight = -1;
+    private double _mainHeight = -1;
     private FrameworkElement? _menuAnchor;
-    private readonly List<(TextBlock Text, FrameworkElement Clip)> _menuMarquee = new();
     private string? _lastSpkName, _lastMicName, _lastSpkTip, _lastMicTip;
     private bool? _lastSpkMuted, _lastMicMuted;
 
@@ -115,6 +123,7 @@ public partial class MainWindow : Window
         try { new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle(); } catch { }
         _peakTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };
         _peakTimer.Tick += (_, _) => UpdatePeaks();
+        _osd.VisibleChanged += () => OsdVisibilityChanged?.Invoke();
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
@@ -127,10 +136,15 @@ public partial class MainWindow : Window
 
         Deactivated += (_, _) =>
         {
-            if (_resetDialogOpen) return;
+            if (ConfirmLayer.Visibility == Visibility.Visible)
+            {
+                HideConfirm();
+                HidePanel();
+                return;
+            }
             if (DevicePopup.IsOpen)
             {
-                DevicePopup.IsOpen = false;
+                CloseDeviceMenu(animate: false);
                 return;
             }
             HidePanel();
@@ -143,10 +157,16 @@ public partial class MainWindow : Window
             if (!DevicePopup.IsOpen) return;
             if (!IsDescendantOf(e.OriginalSource as DependencyObject, MicChip) &&
                 !IsDescendantOf(e.OriginalSource as DependencyObject, SpkChip))
-                DevicePopup.IsOpen = false;
+                CloseDeviceMenu(animate: true);
         };
         MicChip.PreviewMouseLeftButtonDown += (_, e) => ChipPreviewDown(MicChip, e);
         SpkChip.PreviewMouseLeftButtonDown += (_, e) => ChipPreviewDown(SpkChip, e);
+
+        // Pressing the dimmed backdrop outside the confirmation card cancels it.
+        ConfirmLayer.MouseLeftButtonDown += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, ConfirmLayer)) HideConfirm();
+        };
 
         Closing += (_, e) =>
         {
@@ -160,9 +180,14 @@ public partial class MainWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape) return;
+            if (ConfirmLayer.Visibility == Visibility.Visible)
+            {
+                HideConfirm();
+                return;
+            }
             if (DevicePopup.IsOpen)
             {
-                DevicePopup.IsOpen = false;
+                CloseDeviceMenu(animate: true);
                 return;
             }
             if (_settingsShown) CloseSettings();
@@ -282,6 +307,8 @@ public partial class MainWindow : Window
 
     public void ShowNearTray(bool showSettings = false)
     {
+        _osd.CloseNow(); // big panel outranks the medium OSD
+        _sizeGen++;
         ThemeManager.Apply();
         SnapPage(showSettings);
 
@@ -375,7 +402,7 @@ public partial class MainWindow : Window
         if (!IsVisible || _closing) return;
         try
         {
-            SetDeviceMute(SpkGlyph, SpkMuteBtn, ref _lastSpkMuted, muted, "\uE767", "\uE74F");
+            SetDeviceMute(SpkGlyph, SpkMuteBtn, SpkSlider, SpkPct, ref _lastSpkMuted, muted, "\uE767", "\uE74F");
             if (_spkDragging) return; // our own slider already tracks the pointer
             _loading = true;
             try
@@ -399,6 +426,8 @@ public partial class MainWindow : Window
     /// <summary>Shows the volume readout unless the "音量调节提示" switch is off.</summary>
     private void ShowOsd(double volume, bool muted)
     {
+        // While the big panel is open the OSD stays hidden (the panel itself shows the value).
+        if (IsVisible) return;
         if (_settings.Current.ShowVolumeOsd) _osd.ShowVolume(volume, muted, TrayCenterX?.Invoke());
     }
 
@@ -514,7 +543,9 @@ public partial class MainWindow : Window
 
         _isOpen = false;
         _lastAutoHideTick = Environment.TickCount64;
-        DevicePopup.IsOpen = false;
+        CloseDeviceMenu(animate: false);
+        HideConfirm();
+        _sizeGen++;
         _timer.Stop();
         _peakTimer.Stop();
 
@@ -634,7 +665,7 @@ public partial class MainWindow : Window
                     }
                 }
                 bool? spkMute = _audio.TryGetMute(outDev);
-                SetDeviceMute(SpkGlyph, SpkMuteBtn, ref _lastSpkMuted, spkMute, "\uE767", "\uE74F");
+                SetDeviceMute(SpkGlyph, SpkMuteBtn, SpkSlider, SpkPct, ref _lastSpkMuted, spkMute, "\uE767", "\uE74F");
                 _outputSync?.Invoke(outDev, spkMute, spkVol);
             }
             else
@@ -661,7 +692,7 @@ public partial class MainWindow : Window
                         if (MicPct.Text != pct) MicPct.Text = pct;
                     }
                 }
-                SetDeviceMute(MicGlyph, MicMuteBtn, ref _lastMicMuted, _audio.TryGetMute(inDev), "\uE720", "\uEC54");
+                SetDeviceMute(MicGlyph, MicMuteBtn, MicSlider, MicPct, ref _lastMicMuted, _audio.TryGetMute(inDev), "\uE720", "\uEC54");
             }
             else
             {
@@ -671,10 +702,16 @@ public partial class MainWindow : Window
             }
 
             // ---- application sessions on the default output ----
-            if (outDev != null)
-                RefreshSessions(outDev, outId, force);
-            else
-                ClearRows();
+            bool rowsChanged = outDev != null ? RefreshSessions(outDev, outId, force) : ClearRows();
+            // A device switch can add / drop rows: glide the window height instead of snapping it
+            // (snapping both jumped the whole card and briefly flashed the old layout).
+            if (rowsChanged)
+            {
+                if (_settingsShown) _mainHeight = -1; // rows changed off-screen: re-measure on return
+                else if (IsVisible && !_closing && SizeToContent == SizeToContent.Height &&
+                         ConfirmLayer.Visibility != Visibility.Visible)
+                    GlideToContentHeight();
+            }
         }
         catch
         {
@@ -687,7 +724,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void SetDeviceMute(TextBlock glyph, Button btn, ref bool? last, bool? muted, string normalGlyph, string mutedGlyph)
+    private static void SetDeviceMute(TextBlock glyph, Button btn, Slider slider, TextBlock pct, ref bool? last, bool? muted, string normalGlyph, string mutedGlyph)
     {
         if (!muted.HasValue) return; // read failure: keep the previous visual
         bool m = muted.Value;
@@ -695,13 +732,17 @@ public partial class MainWindow : Window
         last = m;
         glyph.Text = m ? mutedGlyph : normalGlyph;
         btn.Opacity = m ? 0.6 : 1.0;
+        // same greyed-out look as a muted app row
+        slider.Opacity = m ? 0.42 : 1.0;
+        pct.Opacity = m ? 0.7 : 1.0;
     }
 
-    private void RefreshSessions(MMDevice outDev, string? outId, bool force)
+    private bool RefreshSessions(MMDevice outDev, string? outId, bool force)
     {
         var sessions = _audio.GetSessions(outDev, !_settings.Current.HideSystemSounds, _settings.Current.HideWallpaper, Environment.ProcessId);
         var map = outId != null ? _settings.MapFor(outId) : null;
         bool changed = false;
+        bool layoutChanged = false;
 
         var alive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in sessions)
@@ -716,6 +757,7 @@ public partial class MainWindow : Window
                 _order.Add(key);
                 AppList.Children.Add(row.Root);
                 changed = true;
+                layoutChanged = true;
             }
             row.Session = s.Control;
             if (row.DisplayName != s.DisplayName)
@@ -783,6 +825,7 @@ public partial class MainWindow : Window
             _rows.Remove(k);
             _order.Remove(k);
         }
+        if (dead.Count > 0) layoutChanged = true;
 
         // keep row order stable
         int index = 0;
@@ -799,6 +842,34 @@ public partial class MainWindow : Window
         }
 
         if (changed) _settings.SaveSoon();
+        return layoutChanged;
+    }
+
+    /// <summary>
+    /// Animates the window between its current height and the height its content now needs, keeping
+    /// the bottom edge on the taskbar (used when rows appear / disappear after a device switch).
+    /// </summary>
+    private void GlideToContentHeight()
+    {
+        double from = ActualHeight;
+        double to = PageChrome() + PageHeight(MainPanel);
+        if (Math.Abs(to - from) < 0.6) return;
+        int gen = ++_sizeGen;
+        SizeToContent = SizeToContent.Manual;
+        BeginAnimation(HeightProperty, null);
+        Height = from;
+        var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(230))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        anim.Completed += (_, _) =>
+        {
+            if (gen != _sizeGen) return;
+            BeginAnimation(HeightProperty, null);
+            Height = to;
+            SizeToContent = SizeToContent.Height;
+        };
+        BeginAnimation(HeightProperty, anim);
     }
 
     /// <summary>
@@ -814,12 +885,15 @@ public partial class MainWindow : Window
             if (row.MutedVisual != true)
             {
                 float? raw = AudioService.TryGetPeak(row.Session);
-                if (raw.HasValue) target = raw.Value;
+                // MasterPeakValue stays small for most music / speech: lift it so the live band is
+                // clearly visible on the track, capped so it never runs past the slider ends.
+                if (raw.HasValue && raw.Value > 0.0005f)
+                    target = Math.Min(1.0, Math.Pow(raw.Value, 0.58) * 1.22);
             }
             double p = row.Peak;
             if (target >= p) p = target;          // instant attack
-            else p = Math.Max(target, p - 0.055); // soft decay (~1.4 s from full to silence)
-            if (p < 0.012) p = 0;
+            else p = Math.Max(target, p - 0.048); // soft decay (~0.8 s from full to silence)
+            if (p < 0.03) p = 0;
             row.Peak = p;
             ApplyPeak(row);
         }
@@ -872,11 +946,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ClearRows()
+    private bool ClearRows()
     {
+        bool had = _rows.Count > 0 || AppList.Children.Count > 0;
         AppList.Children.Clear();
         _rows.Clear();
         _order.Clear();
+        return had;
     }
 
     private static void SetRowMuted(AppRow row, bool muted)
@@ -1021,15 +1097,15 @@ public partial class MainWindow : Window
         var peakLayer = new Grid
         {
             Margin = new Thickness(14, 0, 14, 0),
-            Height = 4,
+            Height = 6,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false
         };
         var peakBrush = (Brush)FindResource("LivePeakBrush");
         var peakLeft = new Border
         {
-            Height = 4,
-            CornerRadius = new CornerRadius(2),
+            Height = 6,
+            CornerRadius = new CornerRadius(3),
             Background = peakBrush,
             HorizontalAlignment = HorizontalAlignment.Left,
             Width = 0,
@@ -1037,8 +1113,8 @@ public partial class MainWindow : Window
         };
         var peakRight = new Border
         {
-            Height = 4,
-            CornerRadius = new CornerRadius(2),
+            Height = 6,
+            CornerRadius = new CornerRadius(3),
             Background = peakBrush,
             HorizontalAlignment = HorizontalAlignment.Left,
             Width = 0,
@@ -1256,8 +1332,6 @@ public partial class MainWindow : Window
 
     /* ================= device menus ================= */
 
-    private const double DeviceMenuWidth = 176;
-
     private void MicChip_Click(object sender, RoutedEventArgs e) => OpenDeviceMenu(capture: true, MicChip, MicChev);
     private void SpkChip_Click(object sender, RoutedEventArgs e) => OpenDeviceMenu(capture: false, SpkChip, SpkChev);
 
@@ -1281,17 +1355,59 @@ public partial class MainWindow : Window
     /// <summary>Pressing the chip whose menu is already open closes it (toggle), instead of reopening.</summary>
     private void ChipPreviewDown(Button anchor, MouseButtonEventArgs e)
     {
-        if (!DevicePopup.IsOpen || !ReferenceEquals(_menuAnchor, anchor)) return;
+        if (!DevicePopup.IsOpen || _menuClosing || !ReferenceEquals(_menuAnchor, anchor)) return;
         e.Handled = true;
-        DevicePopup.IsOpen = false;
+        CloseDeviceMenu(animate: true);
+    }
+
+    /// <summary>
+    /// Hides the device menu. With <paramref name="animate"/> it fades and slides down first
+    /// (mirroring the open motion) instead of vanishing in one frame.
+    /// </summary>
+    private void CloseDeviceMenu(bool animate)
+    {
+        if (!DevicePopup.IsOpen)
+        {
+            _menuClosing = false;
+            return;
+        }
+        _menuAnchor = null;
+        SetChevron(MicChev, 0);
+        SetChevron(SpkChev, 0);
+        if (!animate)
+        {
+            _menuGen++;
+            _menuClosing = false;
+            DevicePopup.IsOpen = false;
+            return;
+        }
+        if (_menuClosing) return; // exit animation already running
+        _menuClosing = true;
+        int gen = ++_menuGen;
+        var slide = new DoubleAnimation(0, 8, TimeSpan.FromMilliseconds(130))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        fade.Completed += (_, _) =>
+        {
+            if (gen != _menuGen) return;
+            _menuClosing = false;
+            DevicePopup.IsOpen = false;
+        };
+        MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+        MenuBorder.BeginAnimation(OpacityProperty, fade);
     }
 
     private void OpenDeviceMenu(bool capture, Button anchor, TextBlock chevron)
     {
-        _menuMarquee.Clear();
-        var prevAnchor = DevicePopup.IsOpen ? _menuAnchor : null;
+        // reopen / switch anchor: cancel any running exit or entry animation first
+        _menuGen++;
+        _menuClosing = false;
         if (DevicePopup.IsOpen) DevicePopup.IsOpen = false;
-        if (ReferenceEquals(prevAnchor, anchor)) return;
 
         var devices = _audio.Devices(capture ? DataFlow.Capture : DataFlow.Render);
         string? defaultId = null;
@@ -1301,8 +1417,17 @@ public partial class MainWindow : Window
         }
         catch { }
 
+        // The visible pill is exactly as wide as the chip that opened it (the popup host wraps it
+        // in a 10 px transparent shadow margin, which WPF centres on the placement target itself).
+        double chipWidth = anchor.ActualWidth > 1 ? anchor.ActualWidth : 140;
+        double menuWidth = Math.Max(84, chipWidth);
+
         MenuPanel.Children.Clear();
-        MenuBorder.Width = DeviceMenuWidth;
+        MenuBorder.Width = menuWidth;
+        string glyph = capture ? "\uE720" : "\uE767";
+        var ink = (Brush)FindResource("InkBrush");
+        var live = (Brush)FindResource("LiveBrush");
+        var glyphFont = (FontFamily)FindResource("GlyphFont");
 
         foreach (var dev in devices)
         {
@@ -1317,45 +1442,42 @@ public partial class MainWindow : Window
                 ToolTip = name
             };
 
+            // No text inside the menu: each row just carries the microphone / speaker glyph and
+            // the green dot on the device that is currently the default (hovering names it).
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
 
             var dot = new Ellipse
             {
                 Width = 7,
                 Height = 7,
-                Fill = (Brush)FindResource("LiveBrush"),
+                Fill = live,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 0, 9, 0),
                 Visibility = string.Equals(id, defaultId, StringComparison.Ordinal) ? Visibility.Visible : Visibility.Hidden
             };
             Grid.SetColumn(dot, 0);
             grid.Children.Add(dot);
 
-            // Long device names scroll sideways inside a clipped single line (marquee) instead of
-            // widening the popup or being cut off with an ellipsis.
-            var clip = new Grid { ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
-            var marquee = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
-            var tb = new TextBlock
+            var icon = new TextBlock
             {
-                Text = name,
-                FontSize = 13.5,
-                Foreground = (Brush)FindResource("InkBrush"),
+                Text = glyph,
+                FontFamily = glyphFont,
+                FontSize = 15,
+                Foreground = ink,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            marquee.Children.Add(tb);
-            clip.Children.Add(marquee);
-            Grid.SetColumn(clip, 1);
-            grid.Children.Add(clip);
-            _menuMarquee.Add((tb, clip));
+            Grid.SetColumn(icon, 1);
+            grid.Children.Add(icon);
 
             btn.Content = grid;
             btn.Click += (_, _) =>
             {
+                CloseDeviceMenu(animate: true);
                 bool ok = AudioService.SetDefault(dev, capture);
-                DevicePopup.IsOpen = false;
                 if (ok)
                 {
                     if (capture) _inputId = null; else _outputId = null;
@@ -1368,15 +1490,16 @@ public partial class MainWindow : Window
         if (MenuPanel.Children.Count == 0)
             MenuPanel.Children.Add(new TextBlock
             {
-                Text = "未找到可用设备",
+                Text = "无设备",
                 Margin = new Thickness(14, 8, 14, 8),
+                HorizontalAlignment = HorizontalAlignment.Center,
                 Foreground = (Brush)FindResource("SubTextBrush"),
                 FontSize = 12.5
             });
 
         _menuAnchor = anchor;
         DevicePopup.PlacementTarget = anchor;
-        DevicePopup.HorizontalOffset = (anchor.ActualWidth - (DeviceMenuWidth + 20)) / 2.0;
+        DevicePopup.HorizontalOffset = (chipWidth - menuWidth) / 2.0;
 
         // Slide up + fade in, like the native flyout.
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
@@ -1397,44 +1520,12 @@ public partial class MainWindow : Window
         MenuBorder.BeginAnimation(OpacityProperty, fade);
 
         SetChevron(chevron, 180);
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(StartMenuMarquee));
-    }
-
-    /// <summary>Starts the sideways scroll for device names wider than their menu row.</summary>
-    private void StartMenuMarquee()
-    {
-        if (!DevicePopup.IsOpen) return;
-        foreach (var (tb, clip) in _menuMarquee)
-        {
-            double avail = clip.ActualWidth > 8 ? clip.ActualWidth : DeviceMenuWidth - 10 - 14 - 16;
-            double natural;
-            try
-            {
-                tb.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                natural = tb.DesiredSize.Width;
-                tb.InvalidateMeasure();
-            }
-            catch { continue; }
-            double overflow = natural - avail;
-            if (overflow <= 1.5) continue;
-
-            var tt = new TranslateTransform();
-            tb.RenderTransform = tt;
-            double travel = overflow + 6;
-            double seconds = Math.Clamp(travel / 26.0, 1.4, 4.0);
-            var anim = new DoubleAnimation(0, -travel, TimeSpan.FromSeconds(seconds))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                BeginTime = TimeSpan.FromMilliseconds(650),
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            tt.BeginAnimation(TranslateTransform.XProperty, anim);
-        }
     }
 
     private void DevicePopup_Closed(object? sender, EventArgs e)
     {
+        _menuGen++;
+        _menuClosing = false;
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
         MenuBorder.BeginAnimation(OpacityProperty, null);
         MenuSlide.Y = 0;
@@ -1442,7 +1533,6 @@ public partial class MainWindow : Window
         SetChevron(MicChev, 0);
         SetChevron(SpkChev, 0);
         _menuAnchor = null;
-        _menuMarquee.Clear();
     }
 
     private static void SetChevron(TextBlock chev, double angle)
@@ -1459,7 +1549,9 @@ public partial class MainWindow : Window
     private void SnapPage(bool settings)
     {
         _pageGen++;
+        _sizeGen++;
         _settingsShown = settings;
+        HideConfirm();
         if (settings) LoadSettingsUi();
 
         BeginAnimation(HeightProperty, null);
@@ -1515,11 +1607,11 @@ public partial class MainWindow : Window
         double inX = toSettings ? 26 : -26;
 
         // outgoing: fade + slide away, then collapse
-        var outSlideAnim = new DoubleAnimation(outX, TimeSpan.FromMilliseconds(130))
+        var outSlideAnim = new DoubleAnimation(outX, TimeSpan.FromMilliseconds(120))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
-        var outFade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(110))
+        var outFade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
@@ -1540,14 +1632,14 @@ public partial class MainWindow : Window
         incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
         incoming.Opacity = 0;
         incomingSlide.X = inX;
-        var inFade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(190))
+        var inFade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(170))
         {
-            BeginTime = TimeSpan.FromMilliseconds(95),
+            BeginTime = TimeSpan.FromMilliseconds(80),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        var inSlide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(250))
+        var inSlide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220))
         {
-            BeginTime = TimeSpan.FromMilliseconds(95),
+            BeginTime = TimeSpan.FromMilliseconds(80),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         inSlide.Completed += (_, _) =>
@@ -1562,8 +1654,6 @@ public partial class MainWindow : Window
         incomingSlide.BeginAnimation(TranslateTransform.XProperty, inSlide);
 
         // window height: animate in manual mode (bottom edge stays on the taskbar), then hand back to auto.
-        // Growing into the taller settings page eases in and out so it never looks like a sudden jump;
-        // shrinking back keeps the soft decelerating settle that already felt right.
         var heightAnim = new DoubleAnimation(h0, targetHeight, toSettings ? PageHeightDuration : PageHeightBackDuration)
         {
             EasingFunction = toSettings
@@ -1576,6 +1666,9 @@ public partial class MainWindow : Window
             BeginAnimation(HeightProperty, null);
             Height = targetHeight;
             SizeToContent = SizeToContent.Height;
+            // Live level polling only resumes once the page transition has settled (it fought the
+            // height animation for the UI thread when started right away).
+            if (!toSettings && !_closing && !_settingsShown && IsVisible) _peakTimer.Start();
         };
         BeginAnimation(HeightProperty, heightAnim);
     }
@@ -1583,21 +1676,23 @@ public partial class MainWindow : Window
     private void OpenSettings()
     {
         if (_settingsShown || !IsVisible) return;
-        DevicePopup.IsOpen = false;
+        HideConfirm();
+        CloseDeviceMenu(animate: false);
         _settingsShown = true;
         _peakTimer.Stop();
         LoadSettingsUi();
         int gen = ++_pageGen;
+        _sizeGen++;
 
         double h0 = ActualHeight;
-        double chrome = PageChrome();
+        _mainHeight = h0; // remembered for the way back, so returning needs no re-measure
 
         MainPanel.BeginAnimation(OpacityProperty, null);
         MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
         MainPanel.Opacity = 1;
         MainSlide.X = 0;
 
-        // Measure the incoming page behind the still-visible main page, with a fixed window height.
+        BeginAnimation(HeightProperty, null);
         SizeToContent = SizeToContent.Manual;
         Height = h0;
         SettingsPanel.BeginAnimation(OpacityProperty, null);
@@ -1605,17 +1700,20 @@ public partial class MainWindow : Window
         SettingsPanel.Opacity = 0;
         SettingsSlide.X = 26;
         SettingsPanel.Visibility = Visibility.Visible;
-        double target = chrome + PageHeight(SettingsPanel);
+        // The settings page has a fixed layout: measure it once, not on every toggle.
+        if (_settingsHeight <= 0) _settingsHeight = PageChrome() + PageHeight(SettingsPanel);
         UpdateLayout();
 
-        AnimatePageChange(gen, toSettings: true, h0, target);
+        AnimatePageChange(gen, toSettings: true, h0, _settingsHeight);
     }
 
     private void CloseSettings()
     {
         if (!_settingsShown || !IsVisible) return;
+        HideConfirm();
         _settingsShown = false;
         int gen = ++_pageGen;
+        _sizeGen++;
 
         double h0 = ActualHeight;
         double chrome = PageChrome();
@@ -1625,7 +1723,7 @@ public partial class MainWindow : Window
         SettingsPanel.Opacity = 1;
         SettingsSlide.X = 0;
 
-        // Bring the main page back (transparent) so its desired height can be measured without a jump.
+        BeginAnimation(HeightProperty, null);
         SizeToContent = SizeToContent.Manual;
         Height = h0;
         MainPanel.BeginAnimation(OpacityProperty, null);
@@ -1633,11 +1731,13 @@ public partial class MainWindow : Window
         MainPanel.Opacity = 0;
         MainSlide.X = -26;
         MainPanel.Visibility = Visibility.Visible;
-        double target = chrome + PageHeight(MainPanel);
+        // The main page normally needs no measuring (its height was saved when leaving it); only
+        // re-measure if the app rows changed in the meantime.
+        double target = _mainHeight > 0 ? _mainHeight : chrome + PageHeight(MainPanel);
+        if (_mainHeight <= 0) _mainHeight = target;
         UpdateLayout();
 
         AnimatePageChange(gen, toSettings: false, h0, target);
-        if (!_closing) _peakTimer.Start();
     }
 
     private void LoadSettingsUi()
@@ -1657,8 +1757,7 @@ public partial class MainWindow : Window
         Step5.IsChecked = step == 5;
 
         var action = _settings.Current.TrayMiddleClick;
-        MiddleNoneItem.IsChecked = action == TrayMiddleAction.None;
-        MiddleMuteItem.IsChecked = action == TrayMiddleAction.ToggleMute;
+        MiddleMuteItem.IsChecked = action != TrayMiddleAction.NextOutput;
         MiddleNextItem.IsChecked = action == TrayMiddleAction.NextOutput;
         _loadingSettings = false;
     }
@@ -1722,27 +1821,38 @@ public partial class MainWindow : Window
     {
         if (_loadingSettings) return;
         if (sender is not RadioButton rb || !Enum.TryParse<TrayMiddleAction>(rb.Tag?.ToString(), out var action)) return;
+        if (action == TrayMiddleAction.None) return;
         if (_settings.Current.TrayMiddleClick == action) return;
         _settings.Current.TrayMiddleClick = action;
         _settings.Save();
     }
 
+    /* ================= reset confirmation (in-panel, replaces the native message box) ================= */
+
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        _resetDialogOpen = true;
-        MessageBoxResult result;
-        try
+        if (ConfirmLayer.Visibility == Visibility.Visible) return;
+        ConfirmLayer.Opacity = 0;
+        ConfirmLayer.Visibility = Visibility.Visible;
+        ConfirmLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120))
         {
-            result = MessageBox.Show(this,
-                "确定恢复默认设置吗？\n会重置开关、托盘与通知选项，以及为各输出设备记忆的应用音量配置。",
-                "VolumePop", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        }
-        finally
-        {
-            _resetDialogOpen = false;
-        }
-        if (result != MessageBoxResult.Yes) return;
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        });
+    }
 
+    private void CancelReset_Click(object sender, RoutedEventArgs e) => HideConfirm();
+
+    private void HideConfirm()
+    {
+        if (ConfirmLayer.Visibility != Visibility.Visible) return;
+        ConfirmLayer.BeginAnimation(OpacityProperty, null);
+        ConfirmLayer.Opacity = 1;
+        ConfirmLayer.Visibility = Visibility.Collapsed;
+    }
+
+    private void ConfirmReset_Click(object sender, RoutedEventArgs e)
+    {
+        HideConfirm();
         _settings.ResetToDefaults();
         _settings.ApplyAutoStart();
         LoadSettingsUi();
