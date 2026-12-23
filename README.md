@@ -8,7 +8,7 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 ## Features
 
 - **Tray flyout** above the taskbar (right side). It slides up from the taskbar's top edge and slides back down when closing; the bottom device menus also open upward. Light / dark palette follows the Windows theme automatically.
-- **Tray icon** behaves like the native speaker: speaker with a cross when muted, plain speaker at 0 %, then 1 / 2 / 3 arcs for low (1–33 %), medium (34–66 %) and loud (67–100 %) volume. Its colour follows the Windows light / dark theme (dark glyph on a light taskbar, white glyph on a dark taskbar).
+- **Tray icon** behaves like the native speaker: speaker with a cross when muted, plain speaker at 0 %, then 1 / 2 / 3 highlighted arcs for low (1–33 %), medium (34–66 %) and loud (67–100 %) volume; arcs that are not active stay visible in dim grey instead of disappearing. Its colour follows the Windows light / dark theme (dark glyph on a light taskbar, white glyph on a dark taskbar). The icon and the open panel follow volume changes from any source (keys, system slider, other apps) in real time.
 - **Per-app volume rows**: every audio session on the current output device is listed (no inner scrollbar, the panel grows to fit).
   - Click an app icon → mute / unmute that app; the icon gets a mute badge, dims, and its slider / percentage grey out.
   - Drag the slider or **hover + mouse wheel** → adjust that row by 5 %.
