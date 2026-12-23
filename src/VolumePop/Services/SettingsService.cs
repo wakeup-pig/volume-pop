@@ -13,7 +13,9 @@ public class AppVolumeSetting
 public class AppSettings
 {
     public bool AutoStart { get; set; } = true;
-    public bool ShowSystemSounds { get; set; } = true;
+    public bool HideSystemSounds { get; set; }
+    /// <summary>Hide Wallpaper Engine (wallpaper32.exe) rows; it rarely plays audio.</summary>
+    public bool HideWallpaper { get; set; } = true;
     public Dictionary<string, Dictionary<string, AppVolumeSetting>> DeviceAppVolumes { get; set; } = new();
 }
 
@@ -50,6 +52,13 @@ public class SettingsService
                 {
                     Current = loaded;
                     Current.DeviceAppVolumes ??= new();
+                }
+                // Migration from <= 1.0.0 which stored the inverted "ShowSystemSounds" switch.
+                if (!json.Contains("\"HideSystemSounds\"", StringComparison.Ordinal))
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.TryGetProperty("ShowSystemSounds", out var show) && show.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        Current.HideSystemSounds = !show.GetBoolean();
                 }
             }
         }

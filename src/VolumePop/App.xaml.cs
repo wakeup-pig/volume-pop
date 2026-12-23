@@ -1,5 +1,6 @@
 using System.Windows;
 using Microsoft.Win32;
+using NAudio.CoreAudioApi;
 using VolumePop.Services;
 using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
@@ -11,6 +12,13 @@ public partial class App : Application
     private Mutex? _mutex;
     private Forms.NotifyIcon? _tray;
     private MainWindow? _window;
+
+    // Tray speaker icon state: keyboard / system volume changes arrive through OnVolumeNotification,
+    // so the icon stays in sync even while the flyout is hidden (no polling timer).
+    private AudioEndpointVolume? _hookedVolume;
+    private bool _hasTrayVolume;
+    private bool _trayMuted;
+    private int _trayLevel = -1;
 
     public SettingsService Settings { get; private set; } = null!;
     public AudioService Audio { get; private set; } = null!;
@@ -31,11 +39,13 @@ public partial class App : Application
         Settings = new SettingsService();
         Settings.ApplyAutoStart();
         Audio = new AudioService();
+        Audio.DefaultOutputChanged += OnDefaultOutputChanged;
 
-        _window = new MainWindow(Settings, Audio);
+        _window = new MainWindow(Settings, Audio, OnOutputVolumeRead);
         MainWindow = _window;
 
         CreateTray();
+        SyncTrayFromDevice();
 
         try
         {
@@ -52,14 +62,13 @@ public partial class App : Application
     {
         _tray = new Forms.NotifyIcon
         {
-            Icon = IconHelper.AppIcon() ?? Drawing.SystemIcons.Application,
+            Icon = IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon() ?? Drawing.SystemIcons.Application,
             Text = "VolumePop · 音量",
             Visible = true
         };
 
+        // Native-style tray menu: only Settings and Exit.
         var menu = new Forms.ContextMenuStrip();
-        var openItem = new Forms.ToolStripMenuItem("打开音量面板");
-        openItem.Click += (_, _) => Dispatcher.Invoke(() => _window?.ShowNearTray());
         var settingsItem = new Forms.ToolStripMenuItem("设置");
         settingsItem.Click += (_, _) => Dispatcher.Invoke(() => _window?.ShowNearTray(showSettings: true));
         var exitItem = new Forms.ToolStripMenuItem("退出");
@@ -68,7 +77,6 @@ public partial class App : Application
             _window?.AllowClose();
             Shutdown(0);
         });
-        menu.Items.Add(openItem);
         menu.Items.Add(settingsItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(exitItem);
@@ -83,15 +91,96 @@ public partial class App : Application
         };
     }
 
+    /* ================= tray icon follows the default output volume ================= */
+
+    private void OnOutputVolumeRead(MMDevice? device, bool? muted, double? volume)
+    {
+        HookDefaultOutput(device);
+        if (muted.HasValue && volume.HasValue) SetTrayVolume(muted.Value, volume.Value);
+    }
+
+    private void OnDefaultOutputChanged()
+    {
+        try { Dispatcher.BeginInvoke(SyncTrayFromDevice); } catch { }
+    }
+
+    private void Volume_OnVolumeNotification(AudioVolumeNotificationData data)
+    {
+        try { Dispatcher.BeginInvoke(new Action(() => SetTrayVolume(data.Muted, data.MasterVolume * 100.0))); } catch { }
+    }
+
+    private void SyncTrayFromDevice()
+    {
+        try
+        {
+            var dev = Audio.DefaultOutput();
+            bool? muted = Audio.TryGetMute(dev);
+            double? volume = Audio.TryGetVolume(dev);
+            HookDefaultOutput(dev);
+            if (muted.HasValue && volume.HasValue) SetTrayVolume(muted.Value, volume.Value);
+        }
+        catch { }
+    }
+
+    private void HookDefaultOutput(MMDevice? device)
+    {
+        try
+        {
+            var vol = Audio.VolumeFor(device);
+            if (vol == null || ReferenceEquals(vol, _hookedVolume)) return;
+            UnhookDefaultOutput();
+            vol.OnVolumeNotification += Volume_OnVolumeNotification;
+            _hookedVolume = vol;
+        }
+        catch { }
+    }
+
+    private void UnhookDefaultOutput()
+    {
+        try { if (_hookedVolume != null) _hookedVolume.OnVolumeNotification -= Volume_OnVolumeNotification; } catch { }
+        _hookedVolume = null;
+    }
+
+    /// <summary>Mirrors the native speaker:</summary>
+    /// <remarks>muted = speaker with x, 0 % = speaker, 1–33 % = one arc, 34–66 % = two, 67–100 % = three.</remarks>
+    private void SetTrayVolume(bool muted, double volumePercent)
+    {
+        try
+        {
+            int level = muted ? 0 : volumePercent >= 67 ? 3 : volumePercent >= 34 ? 2 : volumePercent > 0.5 ? 1 : 0;
+            // Fast path for the 1 s refresh: same visual state, no registry read / icon swap.
+            if (_hasTrayVolume && muted == _trayMuted && level == _trayLevel) return;
+
+            var icon = IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), muted, volumePercent);
+            if (icon == null) return;
+            _hasTrayVolume = true;
+            _trayMuted = muted;
+            _trayLevel = level;
+            if (_tray != null) _tray.Icon = icon;
+        }
+        catch { }
+    }
+
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)
-            Dispatcher.Invoke(ThemeManager.Apply);
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color
+            or UserPreferenceCategory.VisualStyle or UserPreferenceCategory.Desktop)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                ThemeManager.Apply();
+                // light / dark theme may have flipped: rebuild the tray icon with the matching glyph colour
+                _hasTrayVolume = false;
+                SyncTrayFromDevice();
+            });
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
+        try { Audio.DefaultOutputChanged -= OnDefaultOutputChanged; } catch { }
+        UnhookDefaultOutput();
         try
         {
             if (_tray != null)

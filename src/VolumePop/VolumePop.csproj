@@ -10,6 +10,7 @@
     <AssemblyName>VolumePop</AssemblyName>
     <RootNamespace>VolumePop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\VolumePop.ico</ApplicationIcon>
     <Version>1.0.0</Version>
     <FileVersion>1.0.0.0</FileVersion>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
@@ -31,6 +32,10 @@
 
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\*.ico" />
   </ItemGroup>
 
 </Project>

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using NAudio.CoreAudioApi;
@@ -14,10 +15,12 @@ namespace VolumePop;
 public partial class MainWindow : Window
 {
     private const int WheelStep = 5;
+    private const double SlideDistance = 34;   // px the flyout travels during the open / close animation
     private const string RepoReleasesUrl = "https://github.com/wakeup-pig/volume-pop/releases";
 
     private readonly SettingsService _settings;
     private readonly AudioService _audio;
+    private readonly Action<MMDevice?, bool?, double?>? _outputSync;
     private readonly DispatcherTimer _timer;
 
     private readonly Dictionary<string, AppRow> _rows = new(StringComparer.OrdinalIgnoreCase);
@@ -32,8 +35,19 @@ public partial class MainWindow : Window
     private bool _allowClose;
     private bool _spkDragging;
     private bool _micDragging;
+    private bool _resetDialogOpen;
     private FrameworkElement? _menuAnchor;
     private string? _lastSpkName, _lastMicName, _lastSpkTip, _lastMicTip;
+    private bool? _lastSpkMuted, _lastMicMuted;
+
+    // flyout open/close state + animation generation (so stale Completed callbacks are ignored)
+    private bool _isOpen;
+    private bool _closing;
+    private int _animGen;
+    private long _lastAutoHideTick = long.MinValue / 2;
+
+    private bool _settingsShown;
+    private int _pageGen;
 
     /* Per-second polling must not touch WPF properties with unchanged values: the flyout is a
        layered (transparent) window rendered in software, so every needless invalidation costs CPU. */
@@ -56,21 +70,24 @@ public partial class MainWindow : Window
         public required string Key { get; init; }
         public required int Pid { get; init; }
         public required bool IsSystem { get; init; }
-        public required string DisplayName { get; init; }
+        public required string DisplayName { get; set; }
         public required Grid Root { get; init; }
         public required Button IconBtn { get; init; }
+        public required FrameworkElement IconVisual { get; init; }
+        public required FrameworkElement IconBadge { get; init; }
         public required Slider Slider { get; init; }
         public required TextBlock Pct { get; init; }
         public AudioSessionControl? Session { get; set; }
         public bool Dragging { get; set; }
         public bool Applied { get; set; }
-        public bool IconLoaded { get; init; }
+        public bool? MutedVisual { get; set; }
     }
 
-    public MainWindow(SettingsService settings, AudioService audio)
+    public MainWindow(SettingsService settings, AudioService audio, Action<MMDevice?, bool?, double?>? outputSync = null)
     {
         _settings = settings;
         _audio = audio;
+        _outputSync = outputSync;
         InitializeComponent();
 
         try
@@ -91,7 +108,7 @@ public partial class MainWindow : Window
 
         Deactivated += (_, _) =>
         {
-            if (DevicePopup.IsOpen) return;
+            if (DevicePopup.IsOpen || _resetDialogOpen) return;
             HidePanel();
         };
 
@@ -107,13 +124,18 @@ public partial class MainWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape) return;
-            if (SettingsPanel.Visibility == Visibility.Visible) CloseSettings();
+            if (DevicePopup.IsOpen)
+            {
+                DevicePopup.IsOpen = false;
+                return;
+            }
+            if (_settingsShown) CloseSettings();
             else HidePanel();
         };
 
         SizeChanged += (_, _) =>
         {
-            if (IsVisible) Reposition();
+            if (IsVisible && !_closing) Reposition();
         };
 
         // wheel on the two volume rows adjusts that row
@@ -145,33 +167,75 @@ public partial class MainWindow : Window
     public void ShowNearTray(bool showSettings = false)
     {
         ThemeManager.Apply();
-        if (showSettings) OpenSettings();
-        else CloseSettings();
+        SnapPage(showSettings);
 
-        if (!IsVisible)
+        _animGen++;
+        int gen = _animGen;
+        _closing = false;
+        _isOpen = true;
+
+        // Read live volumes before the first frame is rendered, so opening never flashes 0 %.
+        Refresh(force: true);
+
+        bool wasVisible = IsVisible;
+        double currentY = CardSlide.Y; // animated value, if a close was still in flight
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+
+        if (!wasVisible)
         {
+            // The window always sits at its final spot (bottom edge on the taskbar's top edge).
+            // The card starts translated below that edge and rises while the window clips it.
+            CardSlide.Y = SlideDistance;
+            Opacity = 1;
+            Left = SystemParameters.WorkArea.Right - (ActualWidth > 0 ? ActualWidth : Width);
             Show();
+            UpdateLayout();
         }
-        UpdateLayout();
+        else
+        {
+            CardSlide.Y = currentY;
+        }
         Reposition();
+
         Activate();
         Topmost = true;
 
+        double from = wasVisible ? currentY : SlideDistance;
+        var slide = new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        slide.Completed += (_, _) =>
+        {
+            if (gen != _animGen) return;
+            CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+            CardSlide.Y = 0;
+        };
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+
         _timer.Start();
-        Refresh(force: true);
     }
 
     public void ToggleFromTray()
     {
-        if (IsVisible) HidePanel();
-        else ShowNearTray();
+        if (_isOpen)
+        {
+            HidePanel();
+            return;
+        }
+        // Clicking the tray icon deactivates the flyout right before this event arrives
+        // (which already started the close); treat that click as "close", not "open again".
+        if (Environment.TickCount64 - _lastAutoHideTick < 280) return;
+        ShowNearTray();
     }
 
     public void ToggleSpeakerMuteFromTray()
     {
         var dev = _audio.DefaultOutput();
         if (dev == null) return;
-        _audio.SetMute(dev, !_audio.GetMute(dev));
+        bool? m = _audio.TryGetMute(dev);
+        if (!m.HasValue) return;
+        _audio.SetMute(dev, !m.Value);
         if (IsVisible) Refresh();
     }
 
@@ -179,15 +243,55 @@ public partial class MainWindow : Window
     {
         var dev = _audio.DefaultOutput();
         if (dev == null) return;
-        _audio.SetVolume(dev, _audio.GetVolume(dev) + deltaPercent);
+        double? v = _audio.TryGetVolume(dev);
+        if (!v.HasValue) return;
+        _audio.SetVolume(dev, v.Value + deltaPercent);
         if (IsVisible) Refresh();
     }
 
     private void HidePanel()
     {
+        if (!_isOpen && !_closing)
+        {
+            // already hidden / hiding, just make sure the timer is idle
+            _timer.Stop();
+            return;
+        }
+
+        _isOpen = false;
+        _lastAutoHideTick = Environment.TickCount64;
         DevicePopup.IsOpen = false;
         _timer.Stop();
+
+        if (!IsVisible || _closing)
+            return;
+
+        _closing = true;
+        int gen = ++_animGen;
+
+        // Slide down behind the taskbar's top edge; the window clips the card as it leaves.
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        double from = CardSlide.Y;
+        var slide = new DoubleAnimation(from, SlideDistance, TimeSpan.FromMilliseconds(190))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        slide.Completed += (_, _) =>
+        {
+            if (gen != _animGen) return;
+            FinishHide();
+        };
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+    }
+
+    private void FinishHide()
+    {
+        _closing = false;
+        _animGen++;
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        CardSlide.Y = 0;
         Hide();
+
         // give the memory back to Windows while living quietly in the tray
         try
         {
@@ -244,17 +348,26 @@ public partial class MainWindow : Window
                 string full = FriendlyOf(outDev);
                 SetChipText(SpkChipName, SpkChip, ref _lastSpkName, ShortName(full));
                 SetToolTip(SpkChip, ref _lastSpkTip, "当前扬声器：" + full + " · 点击切换");
+                SpkSlider.IsEnabled = true;
+                double? spkVol = null;
                 if (!_spkDragging)
                 {
-                    double v = _audio.GetVolume(outDev);
-                    if (Math.Abs(SpkSlider.Value - v) > 0.05) SpkSlider.Value = v;
-                    string pct = $"{(int)Math.Round(v)}%";
-                    if (SpkPct.Text != pct) SpkPct.Text = pct;
+                    double? v = _audio.TryGetVolume(outDev);
+                    spkVol = v;
+                    if (v.HasValue)
+                    {
+                        if (Math.Abs(SpkSlider.Value - v.Value) > 0.05) SpkSlider.Value = v.Value;
+                        string pct = $"{(int)Math.Round(v.Value)}%";
+                        if (SpkPct.Text != pct) SpkPct.Text = pct;
+                    }
                 }
-                SpkMuteBtn.Opacity = _audio.GetMute(outDev) ? 0.38 : 1.0;
+                bool? spkMute = _audio.TryGetMute(outDev);
+                SetDeviceMute(SpkGlyph, SpkMuteBtn, ref _lastSpkMuted, spkMute, "\uE767", "\uE74F");
+                _outputSync?.Invoke(outDev, spkMute, spkVol);
             }
             else
             {
+                _lastSpkName = null;
                 SpkChipName.Text = "无设备";
                 SpkSlider.IsEnabled = false;
             }
@@ -265,17 +378,22 @@ public partial class MainWindow : Window
                 string full = FriendlyOf(inDev);
                 SetChipText(MicChipName, MicChip, ref _lastMicName, ShortName(full));
                 SetToolTip(MicChip, ref _lastMicTip, "当前麦克风：" + full + " · 点击切换");
+                MicSlider.IsEnabled = true;
                 if (!_micDragging)
                 {
-                    double v = _audio.GetVolume(inDev);
-                    if (Math.Abs(MicSlider.Value - v) > 0.05) MicSlider.Value = v;
-                    string pct = $"{(int)Math.Round(v)}%";
-                    if (MicPct.Text != pct) MicPct.Text = pct;
+                    double? v = _audio.TryGetVolume(inDev);
+                    if (v.HasValue)
+                    {
+                        if (Math.Abs(MicSlider.Value - v.Value) > 0.05) MicSlider.Value = v.Value;
+                        string pct = $"{(int)Math.Round(v.Value)}%";
+                        if (MicPct.Text != pct) MicPct.Text = pct;
+                    }
                 }
-                MicMuteBtn.Opacity = _audio.GetMute(inDev) ? 0.38 : 1.0;
+                SetDeviceMute(MicGlyph, MicMuteBtn, ref _lastMicMuted, _audio.TryGetMute(inDev), "\uE720", "\uEC54");
             }
             else
             {
+                _lastMicName = null;
                 MicChipName.Text = "无设备";
                 MicSlider.IsEnabled = false;
             }
@@ -297,16 +415,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private static void SetDeviceMute(TextBlock glyph, Button btn, ref bool? last, bool? muted, string normalGlyph, string mutedGlyph)
+    {
+        if (!muted.HasValue) return; // read failure: keep the previous visual
+        bool m = muted.Value;
+        if (last == m) return;
+        last = m;
+        glyph.Text = m ? mutedGlyph : normalGlyph;
+        btn.Opacity = m ? 0.6 : 1.0;
+    }
+
     private void RefreshSessions(MMDevice outDev, string? outId, bool force)
     {
-        var sessions = _audio.GetSessions(outDev, _settings.Current.ShowSystemSounds, Environment.ProcessId);
+        var sessions = _audio.GetSessions(outDev, !_settings.Current.HideSystemSounds, _settings.Current.HideWallpaper, Environment.ProcessId);
         var map = outId != null ? _settings.MapFor(outId) : null;
         bool changed = false;
 
         var alive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in sessions)
         {
-            string key = s.IsSystem ? "sys" : s.Pid.ToString();
+            string key = s.Key;
             alive.Add(key);
 
             if (!_rows.TryGetValue(key, out var row))
@@ -317,8 +445,12 @@ public partial class MainWindow : Window
                 AppList.Children.Add(row.Root);
                 changed = true;
             }
-
             row.Session = s.Control;
+            if (row.DisplayName != s.DisplayName)
+            {
+                row.DisplayName = s.DisplayName;
+                row.IconBtn.ToolTip = $"{s.DisplayName} · 点击静音 / 滚轮调音量";
+            }
 
             // apply remembered per-device configuration
             AppVolumeSetting? saved = null;
@@ -326,12 +458,24 @@ public partial class MainWindow : Window
             {
                 if (!map.TryGetValue(key, out saved))
                 {
-                    saved = new AppVolumeSetting
+                    // pre-1.1 settings were keyed by PID; migrate once to the exe-path key
+                    if (!s.IsSystem && !key.StartsWith("pid:", StringComparison.Ordinal) &&
+                        !string.Equals(key, s.LegacyKey, StringComparison.OrdinalIgnoreCase) &&
+                        map.TryGetValue(s.LegacyKey, out var legacy))
                     {
-                        Volume = SafeGetVolume(s.Control),
-                        Mute = SafeGetMute(s.Control)
-                    };
-                    map[key] = saved;
+                        saved = legacy;
+                        map[key] = saved;
+                        map.Remove(s.LegacyKey);
+                    }
+                    else
+                    {
+                        saved = new AppVolumeSetting
+                        {
+                            Volume = TrySessionVolume(s.Control) ?? 0,
+                            Mute = TrySessionMute(s.Control) ?? false
+                        };
+                        map[key] = saved;
+                    }
                     changed = true;
                 }
                 if (!row.Applied || force)
@@ -342,15 +486,19 @@ public partial class MainWindow : Window
                 }
             }
 
-            // reflect current values into the row
-            bool muted = SafeGetMute(s.Control);
-            row.IconBtn.Opacity = muted ? 0.38 : 1.0;
+            // reflect current values into the row; a failed COM read is skipped, never shown as 0
+            bool? rowMuted = TrySessionMute(s.Control);
+            if (rowMuted.HasValue) SetRowMuted(row, rowMuted.Value);
             if (!row.Dragging && !row.Slider.IsMouseCaptureWithin)
             {
-                double v = SafeGetVolume(s.Control) * 100.0;
-                if (Math.Abs(row.Slider.Value - v) > 0.05) row.Slider.Value = v;
-                string pct = $"{(int)Math.Round(v)}%";
-                if (row.Pct.Text != pct) row.Pct.Text = pct;
+                double? cur = TrySessionVolume(s.Control);
+                if (cur.HasValue)
+                {
+                    double v = cur.Value * 100.0;
+                    if (Math.Abs(row.Slider.Value - v) > 0.05) row.Slider.Value = v;
+                    string pct = $"{(int)Math.Round(v)}%";
+                    if (row.Pct.Text != pct) row.Pct.Text = pct;
+                }
             }
         }
 
@@ -388,6 +536,16 @@ public partial class MainWindow : Window
         _order.Clear();
     }
 
+    private static void SetRowMuted(AppRow row, bool muted)
+    {
+        if (row.MutedVisual == muted) return;
+        row.MutedVisual = muted;
+        row.IconBadge.Visibility = muted ? Visibility.Visible : Visibility.Collapsed;
+        row.IconVisual.Opacity = muted ? 0.45 : 1.0;
+        row.Slider.Opacity = muted ? 0.42 : 1.0;
+        row.Pct.Opacity = muted ? 0.7 : 1.0;
+    }
+
     /* ================= row construction ================= */
 
     private static readonly string[] TileColors =
@@ -397,7 +555,7 @@ public partial class MainWindow : Window
 
     private AppRow CreateRow(SessionInfo s)
     {
-        string key = s.IsSystem ? "sys" : s.Pid.ToString();
+        string key = s.Key;
 
         var root = new Grid
         {
@@ -409,37 +567,42 @@ public partial class MainWindow : Window
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
 
-        // ---- icon button ----
+        // ---- icon + mute badge ----
         var iconBtn = new Button
         {
             Style = (Style)FindResource("IconButtonStyle"),
             ToolTip = $"{s.DisplayName} · 点击静音 / 滚轮调音量",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        bool iconLoaded = false;
+
+        var iconHost = new Grid { Width = 26, Height = 26, Background = Brushes.Transparent };
+        FrameworkElement visual;
         if (s.IsSystem)
         {
-            iconBtn.Content = new TextBlock
+            visual = new TextBlock
             {
                 Text = "\uE767",
                 FontFamily = (FontFamily)FindResource("GlyphFont"),
                 FontSize = 15,
-                Foreground = (Brush)FindResource("InkBrush")
+                Foreground = (Brush)FindResource("InkBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
             };
         }
         else
         {
-            var img = IconHelper.FromProcess(s.Pid);
+            var img = IconHelper.FromPath(s.IconPath) ?? IconHelper.FromWindow(s.IconHwnd);
             if (img != null)
             {
-                iconBtn.Content = new Image
+                visual = new Image
                 {
                     Source = img,
                     Width = 24,
                     Height = 24,
-                    Stretch = Stretch.Uniform
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
-                iconLoaded = true;
             }
             else
             {
@@ -450,20 +613,49 @@ public partial class MainWindow : Window
                     Height = 24,
                     CornerRadius = new CornerRadius(5),
                     Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(
-                        TileColors[Math.Abs(s.DisplayName.GetHashCode()) % TileColors.Length]))
-                };
-                tile.Child = new TextBlock
-                {
-                    Text = text,
-                    Foreground = Brushes.White,
-                    FontWeight = FontWeights.SemiBold,
-                    FontSize = 12,
+                        TileColors[Math.Abs(s.DisplayName.GetHashCode()) % TileColors.Length])),
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = text,
+                        Foreground = Brushes.White,
+                        FontWeight = FontWeights.SemiBold,
+                        FontSize = 12,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
                 };
-                iconBtn.Content = tile;
+                visual = tile;
             }
         }
+        iconHost.Children.Add(visual);
+
+        var badge = new Border
+        {
+            Width = 13,
+            Height = 13,
+            CornerRadius = new CornerRadius(6.5),
+            Background = (Brush)FindResource("CardBrush"),
+            BorderBrush = (Brush)FindResource("SetBorderBrush"),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -4, -3),
+            Visibility = Visibility.Collapsed,
+            Child = new TextBlock
+            {
+                Text = "\uE74F",
+                FontFamily = (FontFamily)FindResource("GlyphFont"),
+                FontSize = 7.5,
+                Foreground = (Brush)FindResource("InkBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        iconHost.Children.Add(badge);
+        iconBtn.Content = iconHost;
+
         Grid.SetColumn(iconBtn, 0);
         root.Children.Add(iconBtn);
 
@@ -500,10 +692,11 @@ public partial class MainWindow : Window
             DisplayName = s.DisplayName,
             Root = root,
             IconBtn = iconBtn,
+            IconVisual = visual,
+            IconBadge = badge,
             Slider = slider,
             Pct = pct,
-            Session = s.Control,
-            IconLoaded = iconLoaded
+            Session = s.Control
         };
 
         // ---- events ----
@@ -527,9 +720,11 @@ public partial class MainWindow : Window
         iconBtn.Click += (_, _) =>
         {
             if (row.Session == null) return;
-            bool newMute = !SafeGetMute(row.Session);
+            bool? current = TrySessionMute(row.Session);
+            if (!current.HasValue) return;
+            bool newMute = !current.Value;
             SafeSetMute(row.Session, newMute);
-            row.IconBtn.Opacity = newMute ? 0.38 : 1.0;
+            SetRowMuted(row, newMute);
             SaveAppSetting(row, newMute, null);
         };
 
@@ -541,10 +736,10 @@ public partial class MainWindow : Window
         if (row.Session == null) return;
         double v = row.Slider.Value;
         SafeSetVolume(row.Session, v / 100.0);
-        SaveAppSetting(row, SafeGetMute(row.Session), v / 100.0);
+        SaveAppSetting(row, TrySessionMute(row.Session), v / 100.0);
     }
 
-    private void SaveAppSetting(AppRow row, bool mute, double? volume)
+    private void SaveAppSetting(AppRow row, bool? mute, double? volume)
     {
         if (_outputId == null) return;
         try
@@ -554,12 +749,12 @@ public partial class MainWindow : Window
             {
                 entry = new AppVolumeSetting
                 {
-                    Volume = SafeGetVolume(row.Session),
-                    Mute = mute
+                    Volume = TrySessionVolume(row.Session) ?? 0,
+                    Mute = TrySessionMute(row.Session) ?? false
                 };
                 map[row.Key] = entry;
             }
-            entry.Mute = mute;
+            if (mute.HasValue) entry.Mute = mute.Value;
             if (volume.HasValue) entry.Volume = volume.Value;
             _settings.SaveSoon();
         }
@@ -568,14 +763,15 @@ public partial class MainWindow : Window
 
     /* ================= NAudio safe wrappers ================= */
 
-    private static double SafeGetVolume(AudioSessionControl? s)
+    /// <summary>Null (not 0) when the session could not be read, so the row keeps its last value.</summary>
+    private static double? TrySessionVolume(AudioSessionControl? s)
     {
-        try { return s?.SimpleAudioVolume.Volume ?? 0; } catch { return 0; }
+        try { return s == null ? null : s.SimpleAudioVolume.Volume; } catch { return null; }
     }
 
-    private static bool SafeGetMute(AudioSessionControl? s)
+    private static bool? TrySessionMute(AudioSessionControl? s)
     {
-        try { return s?.SimpleAudioVolume.Mute ?? false; } catch { return false; }
+        try { return s == null ? null : s.SimpleAudioVolume.Mute; } catch { return null; }
     }
 
     private static void SafeSetVolume(AudioSessionControl? s, double volume)
@@ -645,7 +841,9 @@ public partial class MainWindow : Window
     {
         var dev = _audio.DefaultOutput();
         if (dev == null) return;
-        _audio.SetMute(dev, !_audio.GetMute(dev));
+        bool? m = _audio.TryGetMute(dev);
+        if (!m.HasValue) return;
+        _audio.SetMute(dev, !m.Value);
         Refresh();
     }
 
@@ -653,16 +851,16 @@ public partial class MainWindow : Window
     {
         var dev = _audio.DefaultInput();
         if (dev == null) return;
-        _audio.SetMute(dev, !_audio.GetMute(dev));
+        bool? m = _audio.TryGetMute(dev);
+        if (!m.HasValue) return;
+        _audio.SetMute(dev, !m.Value);
         Refresh();
     }
 
     /* ================= device menus ================= */
 
     private void MicChip_Click(object sender, RoutedEventArgs e) => OpenDeviceMenu(capture: true, MicChip, MicChev);
-
     private void SpkChip_Click(object sender, RoutedEventArgs e) => OpenDeviceMenu(capture: false, SpkChip, SpkChev);
-
     private void OpenDeviceMenu(bool capture, Button anchor, TextBlock chevron)
     {
         if (DevicePopup.IsOpen)
@@ -687,7 +885,7 @@ public partial class MainWindow : Window
         {
             string name;
             string id;
-            try { name = dev.FriendlyName; id = dev.ID; }
+            try { name = FriendlyOf(dev); id = dev.ID; }
             catch { continue; }
 
             var btn = new Button
@@ -749,12 +947,34 @@ public partial class MainWindow : Window
         _menuAnchor = anchor;
         DevicePopup.PlacementTarget = anchor;
         DevicePopup.HorizontalOffset = (anchor.ActualWidth - (width + 20)) / 2.0;
+
+        // Slide up + fade in, like the native flyout.
+        MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        MenuBorder.BeginAnimation(OpacityProperty, null);
+        MenuSlide.Y = 10;
+        MenuBorder.Opacity = 0;
         DevicePopup.IsOpen = true;
+
+        var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(210))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(170))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+        MenuBorder.BeginAnimation(OpacityProperty, fade);
+
         SetChevron(chevron, 180);
     }
 
     private void DevicePopup_Closed(object? sender, EventArgs e)
     {
+        MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        MenuBorder.BeginAnimation(OpacityProperty, null);
+        MenuSlide.Y = 0;
+        MenuBorder.Opacity = 0;
         SetChevron(MicChev, 0);
         SetChevron(SpkChev, 0);
         _menuAnchor = null;
@@ -768,28 +988,148 @@ public partial class MainWindow : Window
     /* ================= settings panel ================= */
 
     private void SettingsBtn_Click(object sender, RoutedEventArgs e) => OpenSettings();
-
     private void BackBtn_Click(object sender, RoutedEventArgs e) => CloseSettings();
+
+    /// <summary>Shows one page or the other without animation (used before the flyout appears).</summary>
+    private void SnapPage(bool settings)
+    {
+        _pageGen++;
+        _settingsShown = settings;
+        if (settings) LoadSettingsUi();
+
+        MainPanel.BeginAnimation(OpacityProperty, null);
+        MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        SettingsPanel.BeginAnimation(OpacityProperty, null);
+        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
+
+        MainPanel.Opacity = 1;
+        MainSlide.X = 0;
+        SettingsPanel.Opacity = settings ? 1 : 0;
+        SettingsSlide.X = 0;
+
+        MainPanel.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
+        SettingsPanel.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void OpenSettings()
     {
+        if (_settingsShown) return;
         DevicePopup.IsOpen = false;
+        _settingsShown = true;
         LoadSettingsUi();
-        MainPanel.Visibility = Visibility.Collapsed;
-        SettingsPanel.Visibility = Visibility.Visible;
+        int gen = ++_pageGen;
+
+        // main page slides out to the left + fades, then settings slides in from the right
+        MainPanel.BeginAnimation(OpacityProperty, null);
+        MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        MainPanel.Opacity = 1;
+        MainSlide.X = 0;
+
+        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(110))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        var slideOut = new DoubleAnimation(-16, TimeSpan.FromMilliseconds(120))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (gen != _pageGen) return;
+            MainPanel.BeginAnimation(OpacityProperty, null);
+            MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            MainPanel.Opacity = 1;
+            MainSlide.X = 0;
+            MainPanel.Visibility = Visibility.Collapsed;
+
+            SettingsPanel.Visibility = Visibility.Visible;
+            SettingsPanel.BeginAnimation(OpacityProperty, null);
+            SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            SettingsPanel.Opacity = 0;
+            SettingsSlide.X = 22;
+
+            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(190))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            fadeIn.Completed += (_, _) =>
+            {
+                if (gen != _pageGen) return;
+                SettingsPanel.BeginAnimation(OpacityProperty, null);
+                SettingsPanel.Opacity = 1;
+            };
+            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            SettingsPanel.BeginAnimation(OpacityProperty, fadeIn);
+            SettingsSlide.BeginAnimation(TranslateTransform.XProperty, slideIn);
+        };
+        MainPanel.BeginAnimation(OpacityProperty, fadeOut);
+        MainSlide.BeginAnimation(TranslateTransform.XProperty, slideOut);
     }
 
     private void CloseSettings()
     {
-        SettingsPanel.Visibility = Visibility.Collapsed;
-        MainPanel.Visibility = Visibility.Visible;
+        if (!_settingsShown) return;
+        _settingsShown = false;
+        int gen = ++_pageGen;
+
+        SettingsPanel.BeginAnimation(OpacityProperty, null);
+        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        SettingsPanel.Opacity = 1;
+        SettingsSlide.X = 0;
+
+        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        var slideOut = new DoubleAnimation(16, TimeSpan.FromMilliseconds(110))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (gen != _pageGen) return;
+            SettingsPanel.BeginAnimation(OpacityProperty, null);
+            SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            SettingsPanel.Opacity = 0;
+            SettingsSlide.X = 0;
+            SettingsPanel.Visibility = Visibility.Collapsed;
+
+            MainPanel.Visibility = Visibility.Visible;
+            MainPanel.BeginAnimation(OpacityProperty, null);
+            MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            MainPanel.Opacity = 0;
+            MainSlide.X = -18;
+
+            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            fadeIn.Completed += (_, _) =>
+            {
+                if (gen != _pageGen) return;
+                MainPanel.BeginAnimation(OpacityProperty, null);
+                MainPanel.Opacity = 1;
+            };
+            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(200))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            MainPanel.BeginAnimation(OpacityProperty, fadeIn);
+            MainSlide.BeginAnimation(TranslateTransform.XProperty, slideIn);
+        };
+        SettingsPanel.BeginAnimation(OpacityProperty, fadeOut);
+        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, slideOut);
     }
 
     private void LoadSettingsUi()
     {
         _loadingSettings = true;
         AutoStartSwitch.IsChecked = _settings.Current.AutoStart;
-        ShowSystemSwitch.IsChecked = _settings.Current.ShowSystemSounds;
+        HideSystemSwitch.IsChecked = _settings.Current.HideSystemSounds;
+        HideWallpaperSwitch.IsChecked = _settings.Current.HideWallpaper;
         _loadingSettings = false;
     }
 
@@ -801,10 +1141,18 @@ public partial class MainWindow : Window
         _settings.ApplyAutoStart();
     }
 
-    private void ShowSystemSwitch_Click(object sender, RoutedEventArgs e)
+    private void HideSystemSwitch_Click(object sender, RoutedEventArgs e)
     {
         if (_loadingSettings) return;
-        _settings.Current.ShowSystemSounds = ShowSystemSwitch.IsChecked == true;
+        _settings.Current.HideSystemSounds = HideSystemSwitch.IsChecked == true;
+        _settings.Save();
+        Refresh(force: true);
+    }
+
+    private void HideWallpaperSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.Current.HideWallpaper = HideWallpaperSwitch.IsChecked == true;
         _settings.Save();
         Refresh(force: true);
     }
@@ -823,9 +1171,18 @@ public partial class MainWindow : Window
 
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        var result = MessageBox.Show(this,
-            "确定恢复默认设置吗？\n会重置开关、以及为各输出设备记忆的应用音量配置。",
-            "VolumePop", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        _resetDialogOpen = true;
+        MessageBoxResult result;
+        try
+        {
+            result = MessageBox.Show(this,
+                "确定恢复默认设置吗？\n会重置开关、以及为各输出设备记忆的应用音量配置。",
+                "VolumePop", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        }
+        finally
+        {
+            _resetDialogOpen = false;
+        }
         if (result != MessageBoxResult.Yes) return;
 
         _settings.ResetToDefaults();

@@ -8,8 +8,14 @@ public class SessionInfo
 {
     public required AudioSessionControl Control { get; init; }
     public required int Pid { get; init; }
+    /// <summary>Grouping / settings key: exe path, "pid:N" or "sys".</summary>
+    public required string Key { get; init; }
+    /// <summary>Pre-1.1 settings were keyed by PID; used once to migrate saved volumes.</summary>
+    public required string LegacyKey { get; init; }
     public required bool IsSystem { get; init; }
     public required string DisplayName { get; init; }
+    public string? IconPath { get; init; }
+    public IntPtr IconHwnd { get; init; }
 }
 
 public class AudioService
@@ -19,6 +25,41 @@ public class AudioService
     // Activating the AudioEndpointVolume COM interface costs ~50 ms on some machines; keep one
     // wrapper per endpoint instead of re-activating it on every poll tick.
     private readonly Dictionary<string, AudioEndpointVolume> _endpointVolumes = new();
+
+    // Session PID -> resolved app identity (exe path / name / icon). Cleared when the PID is gone.
+    private readonly Dictionary<int, AppIdentity> _identities = new();
+    private AppResolver.ProcessSnapshot? _processSnapshot;
+    private EndpointNotify? _notify;
+
+    /// <summary>Raised (on a COM thread) when the default playback device changes.</summary>
+    public event Action? DefaultOutputChanged;
+
+    public AudioService()
+    {
+        try
+        {
+            _notify = new EndpointNotify(() => DefaultOutputChanged?.Invoke());
+            _enumerator.RegisterEndpointNotificationCallback(_notify);
+        }
+        catch { _notify = null; }
+    }
+
+    private sealed class EndpointNotify : IMMNotificationClient
+    {
+        private readonly Action _onDefaultOutput;
+        public EndpointNotify(Action onDefaultOutput) => _onDefaultOutput = onDefaultOutput;
+
+        public void OnDeviceStateChanged(string deviceId, DeviceState newState) { }
+        public void OnDeviceAdded(string pwstrDeviceId) { }
+        public void OnDeviceRemoved(string deviceId) { }
+        public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
+
+        public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
+        {
+            if (flow != DataFlow.Render || role != Role.Multimedia) return;
+            try { _onDefaultOutput(); } catch { }
+        }
+    }
 
     public AudioEndpointVolume? VolumeFor(MMDevice? device)
     {
@@ -71,52 +112,106 @@ public class AudioService
         catch { return false; }
     }
 
-    // The endpoint can be unplugged or re-enumerated underneath us; drop the stale wrapper so the
-    // next call re-activates a fresh one.
+    // The endpoint can be unplugged or re-enumerated underneath us; drop the stale wrapper and
+    // re-activate once so a transient COM failure never surfaces as a fake "0 %" volume.
     private void Forget(MMDevice? device)
     {
         try { if (device != null) _endpointVolumes.Remove(device.ID); } catch { }
     }
 
-    public double GetVolume(MMDevice? d)
+    private static double? SafeVolume(AudioEndpointVolume? vol)
     {
-        try { return VolumeFor(d)?.MasterVolumeLevelScalar * 100.0 ?? 0; }
-        catch { Forget(d); return 0; }
+        if (vol == null) return null;
+        try { return Math.Clamp(vol.MasterVolumeLevelScalar * 100.0, 0.0, 100.0); }
+        catch { return null; }
+    }
+
+    private static bool? SafeMute(AudioEndpointVolume? vol)
+    {
+        if (vol == null) return null;
+        try { return vol.Mute; }
+        catch { return null; }
+    }
+
+    /// <summary>Returns null (not 0) when the endpoint could not be read so the UI keeps its last value.</summary>
+    public double? TryGetVolume(MMDevice? d)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            double? v = SafeVolume(VolumeFor(d));
+            if (v.HasValue) return v;
+            Forget(d);
+        }
+        return null;
     }
 
     public void SetVolume(MMDevice? d, double percent)
     {
-        try
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            var vol = VolumeFor(d);
-            if (vol != null) vol.MasterVolumeLevelScalar = (float)Math.Clamp(percent / 100.0, 0.0, 1.0);
+            try
+            {
+                var vol = VolumeFor(d);
+                if (vol == null) { Forget(d); continue; }
+                vol.MasterVolumeLevelScalar = (float)Math.Clamp(percent / 100.0, 0.0, 1.0);
+                return;
+            }
+            catch { Forget(d); }
         }
-        catch { Forget(d); }
     }
 
-    public bool GetMute(MMDevice? d)
+    /// <summary>Returns null when the endpoint could not be read.</summary>
+    public bool? TryGetMute(MMDevice? d)
     {
-        try { return VolumeFor(d)?.Mute ?? false; }
-        catch { Forget(d); return false; }
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            bool? m = SafeMute(VolumeFor(d));
+            if (m.HasValue) return m;
+            Forget(d);
+        }
+        return null;
     }
 
     public void SetMute(MMDevice? d, bool mute)
     {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                var vol = VolumeFor(d);
+                if (vol == null) { Forget(d); continue; }
+                vol.Mute = mute;
+                return;
+            }
+            catch { Forget(d); }
+        }
+    }
+
+    private AppIdentity? IdentityFor(int pid)
+    {
+        if (_identities.TryGetValue(pid, out var cached)) return cached;
         try
         {
-            var vol = VolumeFor(d);
-            if (vol != null) vol.Mute = mute;
+            _processSnapshot ??= AppResolver.Capture();
+            var id = _processSnapshot.Resolve(pid);
+            _identities[pid] = id;
+            return id;
         }
-        catch { Forget(d); }
+        catch { return null; }
     }
 
     /// <summary>
-    /// Enumerates the audio sessions living on the given output device, grouped by process.
+    /// Enumerates the audio sessions living on the given output device, grouped by application.
+    /// Idle background helpers without any window (e.g. a lighting service holding a silent session)
+    /// are skipped, mirroring the Windows volume mixer.
     /// </summary>
-    public List<SessionInfo> GetSessions(MMDevice device, bool includeSystem, int selfPid)
+    public List<SessionInfo> GetSessions(MMDevice device, bool includeSystem, bool hideWallpaper, int selfPid)
     {
-        var found = new Dictionary<string, (AudioSessionControl control, bool active)>(StringComparer.OrdinalIgnoreCase);
+        var found = new Dictionary<string, (AudioSessionControl control, bool active, int pid, bool isSystem, AppIdentity? id)>(StringComparer.OrdinalIgnoreCase);
         var list = new List<SessionInfo>();
+        var seenPids = new HashSet<int>();
+        _processSnapshot = null; // rebuild once per refresh so recycled PIDs / new windows are seen
+
         try
         {
             var manager = device.AudioSessionManager;
@@ -140,20 +235,41 @@ public class AudioService
                 catch { continue; }
 
                 if (state == AudioSessionState.AudioSessionStateExpired) continue;
+                seenPids.Add(pid);
 
                 bool isSystem = pid == 0 || IsSystemSession(session);
-                if (isSystem && !includeSystem) continue;
-                if (!isSystem && pid == selfPid) continue;
+                if (isSystem)
+                {
+                    if (!includeSystem) continue;
+                    string sysKey = "sys";
+                    bool sysActive = state == AudioSessionState.AudioSessionStateActive;
+                    if (!found.TryGetValue(sysKey, out var prevSys) || (sysActive && !prevSys.active))
+                        found[sysKey] = (session, sysActive, 0, true, null);
+                    continue;
+                }
 
+                if (pid == selfPid) continue;
+
+                // Always read SimpleAudioVolume once: sessions that fail here are broken.
                 SimpleAudioVolume? vol;
                 try { vol = session.SimpleAudioVolume; }
                 catch { continue; }
                 if (vol == null) continue;
 
-                string key = isSystem ? "sys" : pid.ToString();
+                var identity = IdentityFor(pid);
+                if (identity == null) continue;
+                if (identity.Key == "pid:" + selfPid) continue;
+
                 bool active = state == AudioSessionState.AudioSessionStateActive;
+                if (identity.IsWallpaper && hideWallpaper) continue;
+
+                // Idle background helper (service / hidden helper) without any window: the native
+                // mixer does not list those, and they only add clutter.
+                if (!active && !identity.HasWindow) continue;
+
+                string key = identity.Key;
                 if (!found.TryGetValue(key, out var prev) || (active && !prev.active))
-                    found[key] = (session, active);
+                    found[key] = (session, active, pid, false, identity);
             }
         }
         catch
@@ -163,21 +279,28 @@ public class AudioService
 
         foreach (var kv in found)
         {
-            var session = kv.Value.control;
-            int pid = 0;
-            try { pid = (int)session.GetProcessID; } catch { }
-            bool isSystem = pid == 0 || IsSystemSession(session);
-            string name = isSystem ? "系统声音" : ResolveProcessName(pid, session);
+            var f = kv.Value;
             list.Add(new SessionInfo
             {
-                Control = session,
-                Pid = pid,
-                IsSystem = isSystem,
-                DisplayName = name
+                Control = f.control,
+                Pid = f.pid,
+                Key = f.isSystem ? "sys" : kv.Key,
+                LegacyKey = f.isSystem ? "sys" : f.pid.ToString(),
+                IsSystem = f.isSystem,
+                DisplayName = f.isSystem ? "系统声音" : (f.id?.Name ?? ResolveProcessName(f.pid, f.control)),
+                IconPath = f.id?.IconPath,
+                IconHwnd = f.id?.IconHwnd ?? IntPtr.Zero
             });
         }
 
-        // System sounds first, then by first appearance is preserved by caller.
+        // Drop cached identities of processes that no longer own a session.
+        if (_identities.Count > 0)
+        {
+            foreach (var key in _identities.Keys.Where(p => !seenPids.Contains(p)).ToList())
+                _identities.Remove(key);
+        }
+
+        // System sounds first, then alphabetical.
         list.Sort((a, b) =>
         {
             if (a.IsSystem != b.IsSystem) return a.IsSystem ? -1 : 1;
@@ -196,9 +319,6 @@ public class AudioService
         try
         {
             using var p = Process.GetProcessById(pid);
-            string? desc = null;
-            try { desc = p.MainModule?.FileVersionInfo?.FileDescription; } catch { }
-            if (!string.IsNullOrWhiteSpace(desc)) return desc!.Trim();
             if (!string.IsNullOrWhiteSpace(p.ProcessName)) return p.ProcessName;
         }
         catch { }

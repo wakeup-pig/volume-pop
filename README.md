@@ -7,15 +7,17 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 
 ## Features
 
-- **Tray flyout** above the taskbar (right side), light / dark palette follows the Windows theme automatically.
+- **Tray flyout** above the taskbar (right side). It slides up from the taskbar's top edge and slides back down when closing; the bottom device menus also open upward. Light / dark palette follows the Windows theme automatically.
+- **Tray icon** behaves like the native speaker: speaker with a cross when muted, plain speaker at 0 %, then 1 / 2 / 3 arcs for low (1–33 %), medium (34–66 %) and loud (67–100 %) volume. Its colour follows the Windows light / dark theme (dark glyph on a light taskbar, white glyph on a dark taskbar).
 - **Per-app volume rows**: every audio session on the current output device is listed (no inner scrollbar, the panel grows to fit).
-  - Click an app icon → mute / unmute that app.
-  - Drag the slider or **hover + mouse wheel** → adjust that row by 5%.
-- **Speaker volume row** and **microphone volume row** with mute buttons and wheel support.
+  - Click an app icon → mute / unmute that app; the icon gets a mute badge, dims, and its slider / percentage grey out.
+  - Drag the slider or **hover + mouse wheel** → adjust that row by 5 %.
+  - Sessions are grouped by executable and named like Task Manager / the Windows mixer (e.g. WeGame, Microsoft Edge, 网易云音乐); idle background helpers without a window are left out.
+- **Speaker volume row** and **microphone volume row** with mute buttons and wheel support; volume readings never flash to 0 % on a transient COM failure.
 - **Bottom device bar**: microphone switch (left) and speaker switch (right); menus open upward and mark the active device with a green dot.
 - **Per-output-device memory**: application volumes / mute states are remembered separately for each output device and re-applied when you switch.
-- **Settings** (gear): auto start with Windows, show "System sounds" row, version / check update, reset to defaults.
-- Tray: left click toggles panel, middle click mutes speaker, right click menu (open / settings / exit).
+- **Settings** (gear): auto start with Windows, hide the "System sounds" row, hide the "Wallpaper" (Wallpaper Engine) row, version / check update, reset to defaults. Switches use a soft sliding animation.
+- **Tray**: left click opens the panel when hidden and closes it when open, middle click mutes / unmutes the speaker, right click menu has only *设置* and *退出*.
 - Single instance, settings stored in `%AppData%\VolumePop\settings.json`.
 
 ## Download

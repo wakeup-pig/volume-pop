@@ -11,7 +11,7 @@ public static class ThemeManager
         ("CardBrush",        "#F3F3F3", "#2B2B2E"),
         ("InkBrush",         "#191919", "#FFFFFF"),
         ("TrackBrush",       "#868686", "#8A8A8E"),
-        ("PctBrush",         "#9A9A9A", "#A8A8AD"),
+        ("PctBrush",         "#57575B", "#D2D2D6"),
         ("DividerBrush",     "#E1E1E3", "#3D3D42"),
         ("AccentBrush",      "#1E52C3", "#4C8DFF"),
         ("LiveBrush",        "#14B82C", "#3EDB57"),
@@ -30,6 +30,23 @@ public static class ThemeManager
     };
 
     public static bool IsDark { get; private set; }
+
+    /// <summary>
+    /// True when the system (taskbar) theme is light: tray glyphs are then drawn dark; in dark
+    /// mode they are white. Only the Windows theme decides the colour.
+    /// </summary>
+    public static bool SystemUsesLightTaskbar()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var v = key?.GetValue("SystemUsesLightTheme");
+            if (v is int i) return i != 0;
+        }
+        catch { }
+        return false;
+    }
 
     public static bool SystemPrefersDark()
     {
