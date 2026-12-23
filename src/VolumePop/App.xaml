@@ -7,10 +7,10 @@
     <!-- ============ palette (overridden at runtime by ThemeManager) ============ -->
     <SolidColorBrush x:Key="CardBrush" Color="#F3F3F3"/>
     <SolidColorBrush x:Key="InkBrush" Color="#191919"/>
-    <SolidColorBrush x:Key="TrackBrush" Color="#868686"/>
+    <SolidColorBrush x:Key="TrackBrush" Color="#A6A6A8"/>
     <SolidColorBrush x:Key="PctBrush" Color="#111113"/>
     <SolidColorBrush x:Key="DividerBrush" Color="#E1E1E3"/>
-    <SolidColorBrush x:Key="AccentBrush" Color="#1E52C3"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#1A6FD0"/>
     <SolidColorBrush x:Key="LiveBrush" Color="#14B82C"/>
     <SolidColorBrush x:Key="SlotBrush" Color="#E7E7EA"/>
     <SolidColorBrush x:Key="SlotHoverBrush" Color="#DEDEE2"/>
@@ -19,11 +19,18 @@
     <SolidColorBrush x:Key="HoverFaintBrush" Color="#14000000"/>
     <SolidColorBrush x:Key="MenuHoverBrush" Color="#E6E6E8"/>
     <SolidColorBrush x:Key="SubTextBrush" Color="#7A7A7E"/>
+    <SolidColorBrush x:Key="ChipLabelBrush" Color="#4A4A4F"/>
+    <SolidColorBrush x:Key="RadioRingBrush" Color="#8A8A90"/>
+    <SolidColorBrush x:Key="SegmentOnBrush" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="SetCardBrush" Color="#FAFAFA"/>
     <SolidColorBrush x:Key="SetBorderBrush" Color="#E4E4E7"/>
     <SolidColorBrush x:Key="SetLineBrush" Color="#ECECEE"/>
     <SolidColorBrush x:Key="SwitchOffBrush" Color="#C9C9CD"/>
     <SolidColorBrush x:Key="ThumbStrokeBrush" Color="#66000000"/>
+    <SolidColorBrush x:Key="OsdBrush" Color="#D7D7D7"/>
+    <SolidColorBrush x:Key="OsdInkBrush" Color="#191919"/>
+    <SolidColorBrush x:Key="OsdTrackBrush" Color="#ABABAD"/>
+    <SolidColorBrush x:Key="OsdFillBrush" Color="#2E7CD6"/>
 
     <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei</FontFamily>
     <FontFamily x:Key="GlyphFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
@@ -241,6 +248,75 @@
       </Setter>
     </Style>
 
+    <!-- ============ settings radio row ============ -->
+    <Style x:Key="RadioRowStyle" TargetType="{x:Type RadioButton}">
+      <Setter Property="Height" Value="36"/>
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="{x:Type RadioButton}">
+            <Border x:Name="bd" Background="Transparent" CornerRadius="5" Margin="6,0" Padding="6,0">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="22"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center">
+                  <Ellipse x:Name="ring" Width="16" Height="16" Fill="Transparent"
+                           Stroke="{DynamicResource RadioRingBrush}" StrokeThickness="1.2"/>
+                  <Ellipse x:Name="dot" Width="7.5" Height="7.5" Fill="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
+                </Grid>
+                <ContentPresenter Grid.Column="1" VerticalAlignment="Center" Margin="6,0,0,0"/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="{DynamicResource MenuHoverBrush}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="ring" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                <Setter TargetName="ring" Property="StrokeThickness" Value="1.6"/>
+                <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ============ settings segmented option ============ -->
+    <Style x:Key="SegmentStyle" TargetType="{x:Type RadioButton}">
+      <Setter Property="Width" Value="34"/>
+      <Setter Property="Height" Value="26"/>
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="{x:Type RadioButton}">
+            <Border x:Name="bd" Background="Transparent" CornerRadius="5" Padding="0">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="{DynamicResource MenuHoverBrush}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource SegmentOnBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- ============ link button (settings) ============ -->
     <Style x:Key="LinkButtonStyle" TargetType="{x:Type Button}">
       <Setter Property="Background" Value="Transparent"/>
@@ -279,7 +355,7 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="{x:Type Button}">
-            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="5" Margin="4,0" Padding="10,0,10,0">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="5" Margin="4,0" Padding="9,0,9,0">
               <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
             </Border>
             <ControlTemplate.Triggers>

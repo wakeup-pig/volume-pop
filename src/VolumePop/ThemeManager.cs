@@ -10,10 +10,10 @@ public static class ThemeManager
     {
         ("CardBrush",        "#F3F3F3", "#2B2B2E"),
         ("InkBrush",         "#191919", "#FFFFFF"),
-        ("TrackBrush",       "#868686", "#8A8A8E"),
+        ("TrackBrush",       "#A6A6A8", "#8A8A8E"),
         ("PctBrush",         "#111113", "#F5F5F7"),
         ("DividerBrush",     "#E1E1E3", "#3D3D42"),
-        ("AccentBrush",      "#1E52C3", "#4C8DFF"),
+        ("AccentBrush",      "#1A6FD0", "#4C8DFF"),
         ("LiveBrush",        "#14B82C", "#3EDB57"),
         ("SlotBrush",        "#E7E7EA", "#3A3A3F"),
         ("SlotHoverBrush",   "#DEDEE2", "#45454B"),
@@ -22,11 +22,18 @@ public static class ThemeManager
         ("HoverFaintBrush",  "#14000000", "#1FFFFFFF"),
         ("MenuHoverBrush",   "#E6E6E8", "#3F3F45"),
         ("SubTextBrush",     "#7A7A7E", "#ACACB2"),
+        ("ChipLabelBrush",   "#4A4A4F", "#C8C8CE"),
+        ("RadioRingBrush",   "#8A8A90", "#8E8E96"),
+        ("SegmentOnBrush",   "#FFFFFF", "#FFFFFF"),
         ("SetCardBrush",     "#FAFAFA", "#333338"),
         ("SetBorderBrush",   "#E4E4E7", "#47474D"),
         ("SetLineBrush",     "#ECECEE", "#3E3E44"),
         ("SwitchOffBrush",   "#C9C9CD", "#5E5E64"),
         ("ThumbStrokeBrush", "#66000000", "#66000000"),
+        ("OsdBrush",         "#D7D7D7", "#2C2C2E"),
+        ("OsdInkBrush",      "#191919", "#FFFFFF"),
+        ("OsdTrackBrush",    "#ABABAD", "#66666C"),
+        ("OsdFillBrush",     "#2E7CD6", "#5AB4F7"),
     };
 
     public static bool IsDark { get; private set; }

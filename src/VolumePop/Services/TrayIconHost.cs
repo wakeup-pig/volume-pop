@@ -1,0 +1,288 @@
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Drawing = System.Drawing;
+
+namespace VolumePop.Services;
+
+/// <summary>
+/// Owns the notification-area icon through Shell_NotifyIcon (v4 callbacks) so left / right /
+/// middle clicks arrive directly and the icon + tooltip can be updated with full control.
+/// Windows does not forward wheel events to notification icons, so a low-level mouse hook watches
+/// for WM_MOUSEWHEEL over our icon and raises <see cref="Wheel"/>; all other mouse messages are
+/// passed straight through with no work.
+/// </summary>
+public sealed class TrayIconHost : IDisposable
+{
+    // Callback message id must sit in WM_USER .. 0x7FFF.
+    private const int WM_TRAY = 0x0400 + 0x123;
+
+    // NOTIFYICON_VERSION_4 callback events (LOWORD(lParam)).
+    private const int NIN_SELECT = 0x0400;
+    private const int NIN_KEYSELECT = 0x0401;
+    private const int WM_MBUTTONUP = 0x0208;
+    private const int WM_CONTEXTMENU = 0x007B;
+
+    private const uint TrayId = 1;
+    private const uint NIM_ADD = 0;
+    private const uint NIM_MODIFY = 1;
+    private const uint NIM_DELETE = 2;
+    private const uint NIM_SETVERSION = 4;
+    private const uint NOTIFYICON_VERSION_4 = 4;
+    private const uint NIF_MESSAGE = 0x01;
+    private const uint NIF_ICON = 0x02;
+    private const uint NIF_TIP = 0x04;
+    private const uint NIF_SHOWTIP = 0x80;
+
+    private const int WH_MOUSE_LL = 14;
+    private const int WM_MOUSEWHEEL = 0x020A;
+
+    public event Action? LeftClick;
+    public event Action? RightClick;
+    public event Action? MiddleClick;
+    public event Action<int>? Wheel;
+
+    private readonly HwndSource _source;
+    private readonly IntPtr _hwnd;
+    private readonly uint _taskbarCreated;
+    private readonly Dispatcher _dispatcher;
+    private readonly NativeMethods.HookProc _hookProc;
+    private IntPtr _hook;
+    private Drawing.Icon _icon;
+    private string _tip;
+    private bool _disposed;
+
+    public TrayIconHost(string tooltip, Drawing.Icon? icon)
+    {
+        _icon = icon ?? Drawing.SystemIcons.Application;
+        _tip = tooltip;
+        _dispatcher = Dispatcher.CurrentDispatcher;
+
+        // A hidden top-level window (not message-only: it must also receive the TaskbarCreated broadcast).
+        var p = new HwndSourceParameters("VolumePop.TrayMessageWindow")
+        {
+            PositionX = 0,
+            PositionY = 0,
+            Width = 0,
+            Height = 0,
+            WindowStyle = 0,
+            ExtendedWindowStyle = 0,
+            ParentWindow = IntPtr.Zero
+        };
+        _source = new HwndSource(p);
+        _source.AddHook(WndProc);
+        _hwnd = _source.Handle;
+        _taskbarCreated = NativeMethods.RegisterWindowMessageW("TaskbarCreated");
+        Add();
+
+        _hookProc = MouseHookProc;
+        _hook = NativeMethods.SetWindowsHookExW(WH_MOUSE_LL, _hookProc, NativeMethods.GetModuleHandleW(null), 0);
+    }
+
+    public void SetIcon(Drawing.Icon? icon)
+    {
+        if (_disposed || icon == null || ReferenceEquals(icon, _icon)) return;
+        _icon = icon;
+        Modify(NIF_ICON);
+    }
+
+    public void SetToolTip(string tip)
+    {
+        if (_disposed || string.IsNullOrEmpty(tip) || tip == _tip) return;
+        _tip = tip;
+        Modify(NIF_TIP | NIF_SHOWTIP);
+    }
+
+    private void Add()
+    {
+        if (_disposed) return;
+        var data = MakeData(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
+        NativeMethods.Shell_NotifyIconW(NIM_ADD, ref data);
+        var ver = data;
+        ver.uVersion = NOTIFYICON_VERSION_4;
+        ver.uFlags = 0;
+        NativeMethods.Shell_NotifyIconW(NIM_SETVERSION, ref ver);
+    }
+
+    private void Modify(uint flags)
+    {
+        var data = MakeData(flags);
+        NativeMethods.Shell_NotifyIconW(NIM_MODIFY, ref data);
+    }
+
+    private NOTIFYICONDATAW MakeData(uint flags) => new()
+    {
+        cbSize = Marshal.SizeOf<NOTIFYICONDATAW>(),
+        hWnd = _hwnd,
+        uID = TrayId,
+        uFlags = flags,
+        uCallbackMessage = WM_TRAY,
+        hIcon = _icon.Handle,
+        szTip = Truncate(_tip, 127),
+        szInfo = string.Empty,
+        szInfoTitle = string.Empty
+    };
+
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_TRAY)
+        {
+            int ev = unchecked((ushort)((long)lParam & 0xFFFF));
+            switch (ev)
+            {
+                case NIN_SELECT:
+                case NIN_KEYSELECT:
+                    LeftClick?.Invoke();
+                    handled = true;
+                    break;
+                case WM_CONTEXTMENU:
+                    RightClick?.Invoke();
+                    handled = true;
+                    break;
+                case WM_MBUTTONUP:
+                    MiddleClick?.Invoke();
+                    handled = true;
+                    break;
+            }
+        }
+        else if (_taskbarCreated != 0 && msg == unchecked((int)_taskbarCreated))
+        {
+            Add();
+        }
+        return IntPtr.Zero;
+    }
+
+    private IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && !_disposed && wParam == (IntPtr)WM_MOUSEWHEEL)
+        {
+            try
+            {
+                var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                int delta = unchecked((short)((info.mouseData >> 16) & 0xFFFF));
+                if (delta != 0 && IsOverIcon(info.pt))
+                {
+                    var handler = Wheel;
+                    if (handler != null)
+                    {
+                        // Never do audio / UI work inside the hook callback: hand it to the UI thread.
+                        _dispatcher.BeginInvoke(new Action(() => { if (!_disposed) handler(delta); }));
+                    }
+                }
+            }
+            catch { }
+        }
+        return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
+    }
+
+    private bool IsOverIcon(NativeMethods.POINT pt)
+    {
+        var id = new NativeMethods.NOTIFYICONIDENTIFIER
+        {
+            cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
+            hWnd = _hwnd,
+            uID = TrayId
+        };
+        if (NativeMethods.Shell_NotifyIconGetRect(ref id, out var r) != 0) return false;
+        return pt.X >= r.left && pt.X < r.right && pt.Y >= r.top && pt.Y < r.bottom;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try
+        {
+            if (_hook != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_hook);
+            _hook = IntPtr.Zero;
+        }
+        catch { }
+        try
+        {
+            var data = MakeData(0);
+            NativeMethods.Shell_NotifyIconW(NIM_DELETE, ref data);
+        }
+        catch { }
+        try
+        {
+            _source.RemoveHook(WndProc);
+            _source.Dispose();
+        }
+        catch { }
+    }
+
+    /* ================= Win32 ================= */
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NOTIFYICONDATAW
+    {
+        public int cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+        public uint uVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
+    }
+
+    private static class NativeMethods
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT { public int X; public int Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct NOTIFYICONIDENTIFIER
+        {
+            public int cbSize;
+            public IntPtr hWnd;
+            public uint uID;
+            public Guid guidItem;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int left, top, right, bottom; }
+
+        public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
+
+        [DllImport("shell32.dll")]
+        public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT iconLocation);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern uint RegisterWindowMessageW(string lpString);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWindowsHookExW(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr GetModuleHandleW(string? lpModuleName);
+    }
+}

@@ -1,4 +1,4 @@
-using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -14,18 +14,24 @@ namespace VolumePop;
 
 public partial class MainWindow : Window
 {
-    private const int WheelStep = 5;
-    private const double SlideDistance = 36;   // px the flyout travels during the open / close animation
-    // Native-feeling motion: long, soft landing (sine ease-out) and a gentle start when leaving.
-    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(290);
-    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(230);
-    private static readonly TimeSpan PageHeightDuration = TimeSpan.FromMilliseconds(260);
-    private const string RepoReleasesUrl = "https://github.com/wakeup-pig/volume-pop/releases";
+    // The card slides its full height up from behind the taskbar edge (and back down again), like
+    // the native Wi-Fi / volume flyout; SlideExtra keeps the shadow fully outside the window.
+    private const double SlideExtra = 11;
+    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(340);
+    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(280);
+    private static readonly TimeSpan PageHeightDuration = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>Wheel step in percent (1–5), configurable in settings; factory default 3.</summary>
+    private int WheelStep => Math.Clamp(_settings.Current.WheelStep, 1, 5);
 
     private readonly SettingsService _settings;
     private readonly AudioService _audio;
     private readonly Action<MMDevice?, bool?, double?>? _outputSync;
     private readonly DispatcherTimer _timer;
+    private readonly VolumeOsdWindow _osd = new();
+    private readonly DeviceToastWindow _deviceToast = new();
+    private DispatcherTimer? _deviceToastTimer;
+    private bool _pendingOutChange, _pendingInChange;
 
     private readonly Dictionary<string, AppRow> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _order = new();
@@ -93,13 +99,6 @@ public partial class MainWindow : Window
         _outputSync = outputSync;
         InitializeComponent();
 
-        try
-        {
-            var v = Assembly.GetExecutingAssembly().GetName().Version;
-            VersionRun.Text = " v" + (v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.0");
-        }
-        catch { }
-
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
 
@@ -145,14 +144,16 @@ public partial class MainWindow : Window
         SpkRow.PreviewMouseWheel += (_, e) =>
         {
             e.Handled = true;
+            int step = WheelStep;
             if (SpkSlider.IsEnabled)
-                SpkSlider.Value = Math.Clamp(SpkSlider.Value + (e.Delta > 0 ? WheelStep : -WheelStep), 0, 100);
+                SpkSlider.Value = Math.Clamp(SpkSlider.Value + (e.Delta > 0 ? step : -step), 0, 100);
         };
         MicRow.PreviewMouseWheel += (_, e) =>
         {
             e.Handled = true;
+            int step = WheelStep;
             if (MicSlider.IsEnabled)
-                MicSlider.Value = Math.Clamp(MicSlider.Value + (e.Delta > 0 ? WheelStep : -WheelStep), 0, 100);
+                MicSlider.Value = Math.Clamp(MicSlider.Value + (e.Delta > 0 ? step : -step), 0, 100);
         };
 
         WireSliderDrag(SpkSlider, dragging => _spkDragging = dragging);
@@ -220,6 +221,9 @@ public partial class MainWindow : Window
 
     public void AllowClose() => _allowClose = true;
 
+    /// <summary>How far the card must travel to sit completely below the window's bottom edge.</summary>
+    private double SlideDistance() => Math.Max(ActualHeight, 1) + SlideExtra;
+
     public void ShowNearTray(bool showSettings = false)
     {
         ThemeManager.Apply();
@@ -240,23 +244,27 @@ public partial class MainWindow : Window
         if (!wasVisible)
         {
             // The window always sits at its final spot (bottom edge on the taskbar's top edge).
-            // The card starts translated below that edge and rises while the window clips it.
-            CardSlide.Y = SlideDistance;
+            // The whole card starts translated a full height below that edge and rises while the
+            // window clips it, so the entire panel appears to slide up from the taskbar.
             Opacity = 1;
-            Left = SystemParameters.WorkArea.Right - (ActualWidth > 0 ? ActualWidth : Width);
+            Left = SystemParameters.WorkArea.Right - Width;
+            CardSlide.Y = 3000;
             Show();
             UpdateLayout();
+            double start = SlideDistance();
+            CardSlide.Y = start;
+            Reposition();
         }
         else
         {
             CardSlide.Y = currentY;
+            Reposition();
         }
-        Reposition();
 
         Activate();
         Topmost = true;
 
-        double from = wasVisible ? currentY : SlideDistance;
+        double from = wasVisible ? currentY : CardSlide.Y;
         var slide = new DoubleAnimation(from, 0, OpenDuration)
         {
             // fast lift-off then a soft landing, like the native taskbar flyouts
@@ -323,18 +331,98 @@ public partial class MainWindow : Window
         if (dev == null) return;
         bool? m = _audio.TryGetMute(dev);
         if (!m.HasValue) return;
-        _audio.SetMute(dev, !m.Value);
+        bool muted = !m.Value;
+        _audio.SetMute(dev, muted);
+        double v = _audio.TryGetVolume(dev) ?? 0;
+        // Update the tray icon immediately instead of waiting for the COM notification.
+        _outputSync?.Invoke(dev, muted, v);
         if (IsVisible) Refresh();
+        _osd.ShowVolume(v, muted);
     }
 
-    public void NudgeSpeakerVolumeFromTray(int deltaPercent)
+    /// <summary>Action chosen in settings for a middle click on the tray icon.</summary>
+    public void HandleTrayMiddleClick()
     {
+        switch (_settings.Current.TrayMiddleClick)
+        {
+            case TrayMiddleAction.ToggleMute:
+                ToggleSpeakerMuteFromTray();
+                break;
+            case TrayMiddleAction.NextOutput:
+                SwitchToNextOutput();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /// <summary>Makes the next active playback device the default output (cycling through the list).</summary>
+    public void SwitchToNextOutput()
+    {
+        var devices = _audio.Devices(DataFlow.Render);
+        if (devices.Count < 2) return;
+        string? curId = AudioService.DeviceId(_audio.DefaultOutput());
+        int index = devices.FindIndex(d => string.Equals(AudioService.DeviceId(d), curId, StringComparison.Ordinal));
+        var next = devices[(index + 1) % devices.Count];
+        if (!AudioService.SetDefault(next, capture: false)) return;
+        _outputId = null;
+        if (IsVisible) Refresh(force: true);
+        // Update the tray icon immediately; the endpoint notification also fires and shows the toast.
+        var vol = _audio.TryGetVolume(next);
+        var mute = _audio.TryGetMute(next);
+        if (vol.HasValue && mute.HasValue) _outputSync?.Invoke(next, mute, vol);
+    }
+
+    /// <summary>Mouse wheel over the tray icon: change speaker volume by the configured step and show the OSD.</summary>
+    public void AdjustTrayWheel(int delta)
+    {
+        if (delta == 0) return;
         var dev = _audio.DefaultOutput();
         if (dev == null) return;
-        double? v = _audio.TryGetVolume(dev);
-        if (!v.HasValue) return;
-        _audio.SetVolume(dev, v.Value + deltaPercent);
-        if (IsVisible) Refresh();
+        double? current = _audio.TryGetVolume(dev);
+        if (!current.HasValue) return;
+        bool muted = _audio.TryGetMute(dev) ?? false;
+        int step = WheelStep;
+        int target = Math.Clamp((int)Math.Round(current.Value) + (delta > 0 ? step : -step), 0, 100);
+        _audio.SetVolume(dev, target);
+        if (delta > 0 && muted)
+        {
+            // scrolling up while muted brings the sound back
+            _audio.SetMute(dev, false);
+            muted = false;
+        }
+        _outputSync?.Invoke(dev, muted, target);
+        if (IsVisible) OnDefaultOutputVolumeChanged(muted, target);
+        _osd.ShowVolume(target, muted);
+    }
+
+    /* ================= device change notification ================= */
+
+    public void OnDefaultDeviceChanged(bool outputChanged, bool inputChanged)
+    {
+        if (!_settings.Current.DeviceSwitchToast) return;
+        _pendingOutChange |= outputChanged;
+        _pendingInChange |= inputChanged;
+        if (_deviceToastTimer == null)
+        {
+            _deviceToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+            _deviceToastTimer.Tick += (_, _) => FlushDeviceToast();
+        }
+        _deviceToastTimer.Stop();
+        _deviceToastTimer.Start();
+    }
+
+    private void FlushDeviceToast()
+    {
+        _deviceToastTimer?.Stop();
+        bool outChanged = _pendingOutChange, inChanged = _pendingInChange;
+        _pendingOutChange = _pendingInChange = false;
+        if (!_settings.Current.DeviceSwitchToast) return;
+        if (!outChanged && !inChanged) return;
+        string outName = outChanged ? ToastName(FriendlyOf(_audio.DefaultOutput())) : "";
+        string inName = inChanged ? ToastName(FriendlyOf(_audio.DefaultInput())) : "";
+        if (string.IsNullOrWhiteSpace(outName) && string.IsNullOrWhiteSpace(inName)) return;
+        _deviceToast.ShowDevices(outName, outChanged, inName, inChanged, avoidPanel: IsVisible);
     }
 
     private void HidePanel()
@@ -357,12 +445,13 @@ public partial class MainWindow : Window
         _closing = true;
         int gen = ++_animGen;
 
-        // Slide down behind the taskbar's top edge; the window clips the card as it leaves.
+        // Slide the whole card down behind the taskbar's top edge; the window clips it as it leaves.
         CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         double from = CardSlide.Y;
-        var slide = new DoubleAnimation(from, SlideDistance, CloseDuration)
+        double to = SlideDistance();
+        var slide = new DoubleAnimation(from, Math.Max(from, to), CloseDuration)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
         };
         slide.Completed += (_, _) =>
         {
@@ -391,10 +480,10 @@ public partial class MainWindow : Window
 
     private static class NativeMethods
     {
-        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
 
-        [System.Runtime.InteropServices.DllImport("psapi.dll")]
+        [DllImport("psapi.dll")]
         public static extern bool EmptyWorkingSet(IntPtr hProcess);
     }
 
@@ -515,7 +604,7 @@ public partial class MainWindow : Window
 
     private void RefreshSessions(MMDevice outDev, string? outId, bool force)
     {
-        var sessions = _audio.GetSessions(outDev, !_settings.Current.HideSystemSounds, _settings.Current.HideWallpaper, Environment.ProcessId);
+        var sessions = _audio.GetSessions(outDev, !_settings.Current.HideSystemSounds, _settings.Current.HideWallpaper, Environment.ProcessId, _settings.Current.OnlyPlayingApps);
         var map = outId != null ? _settings.MapFor(outId) : null;
         bool changed = false;
 
@@ -891,6 +980,27 @@ public partial class MainWindow : Window
         return name;
     }
 
+    /// <summary>
+    /// "扬声器 (EDIFIER M30)" → "EDIFIER M30" for the device toast, whose rows already carry the
+    /// 扬声器 / 麦克风 caption. Names without a generic prefix are shown untouched.
+    /// </summary>
+    private static string ToastName(string friendly)
+    {
+        if (string.IsNullOrWhiteSpace(friendly)) return "";
+        string s = friendly.Trim();
+        int open = s.IndexOf('(');
+        int close = s.LastIndexOf(')');
+        if (open > 0 && close > open + 1)
+        {
+            string prefix = s[..open].Trim();
+            string inner = s.Substring(open + 1, close - open - 1).Trim();
+            bool generic = prefix is "扬声器" or "麦克风" or "耳机" or "头戴式耳机" or "通信耳机"
+                or "Speakers" or "Speaker" or "Headphones" or "Headset" or "Microphone" or "Mic";
+            if (generic && inner.Length > 0) return inner;
+        }
+        return s;
+    }
+
     /// <summary>"扬声器 (EDIFIER M30)" → "EDIFIER M30" so it fits the compact chip.</summary>
     private static string ShortName(string friendly)
     {
@@ -1105,9 +1215,10 @@ public partial class MainWindow : Window
         Card.Margin.Top + Card.Margin.Bottom + Card.Padding.Bottom + Card.BorderThickness.Top + Card.BorderThickness.Bottom;
 
     /// <summary>
-    /// Horizontal page change: the outgoing page slides out and fades while the incoming page slides
-    /// in on top of it; the window height glides between the two page heights instead of snapping,
-    /// so nothing flashes blank or jumps.
+    /// Page change: the outgoing page slides out and fades quickly, then the incoming page slides in
+    /// on the now-empty card while the window height glides between the two heights. Keeping the two
+    /// pages almost sequential prevents their rows (which have different heights) from overlapping
+    /// into a garbled flash when going back to a taller main page.
     /// </summary>
     private void AnimatePageChange(int gen, bool toSettings, double h0, double targetHeight)
     {
@@ -1116,14 +1227,14 @@ public partial class MainWindow : Window
         var incoming = toSettings ? SettingsPanel : MainPanel;
         var incomingSlide = toSettings ? SettingsSlide : MainSlide;
         double outX = toSettings ? -20 : 20;
-        double inX = toSettings ? 26 : -20;
+        double inX = toSettings ? 26 : -26;
 
         // outgoing: fade + slide away, then collapse
-        var outSlideAnim = new DoubleAnimation(outX, TimeSpan.FromMilliseconds(170))
+        var outSlideAnim = new DoubleAnimation(outX, TimeSpan.FromMilliseconds(130))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
-        var outFade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(150))
+        var outFade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(110))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
@@ -1139,17 +1250,19 @@ public partial class MainWindow : Window
         outgoing.BeginAnimation(OpacityProperty, outFade);
         outgoingSlide.BeginAnimation(TranslateTransform.XProperty, outSlideAnim);
 
-        // incoming: rises in on top of the fading page
+        // incoming: starts as the old page has mostly faded, so no cross-fade ghosting
+        incoming.BeginAnimation(OpacityProperty, null);
+        incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
         incoming.Opacity = 0;
         incomingSlide.X = inX;
-        var inFade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(220))
+        var inFade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(190))
         {
-            BeginTime = TimeSpan.FromMilliseconds(30),
+            BeginTime = TimeSpan.FromMilliseconds(95),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        var inSlide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(260))
+        var inSlide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(250))
         {
-            BeginTime = TimeSpan.FromMilliseconds(20),
+            BeginTime = TimeSpan.FromMilliseconds(95),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         inSlide.Completed += (_, _) =>
@@ -1228,7 +1341,7 @@ public partial class MainWindow : Window
         MainPanel.BeginAnimation(OpacityProperty, null);
         MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
         MainPanel.Opacity = 0;
-        MainSlide.X = -20;
+        MainSlide.X = -26;
         MainPanel.Visibility = Visibility.Visible;
         UpdateLayout();
         double target = chrome + MainPanel.DesiredSize.Height;
@@ -1242,6 +1355,21 @@ public partial class MainWindow : Window
         AutoStartSwitch.IsChecked = _settings.Current.AutoStart;
         HideSystemSwitch.IsChecked = _settings.Current.HideSystemSounds;
         HideWallpaperSwitch.IsChecked = _settings.Current.HideWallpaper;
+        OnlyPlayingSwitch.IsChecked = _settings.Current.OnlyPlayingApps;
+        DeviceToastSwitch.IsChecked = _settings.Current.DeviceSwitchToast;
+
+        int step = Math.Clamp(_settings.Current.WheelStep, 1, 5);
+        Step1.IsChecked = step == 1;
+        Step2.IsChecked = step == 2;
+        Step3.IsChecked = step == 3;
+        Step4.IsChecked = step == 4;
+        Step5.IsChecked = step == 5;
+        WheelStepHint.Text = $"每格滚动调整 {step}% 音量";
+
+        var action = _settings.Current.TrayMiddleClick;
+        MiddleNoneItem.IsChecked = action == TrayMiddleAction.None;
+        MiddleMuteItem.IsChecked = action == TrayMiddleAction.ToggleMute;
+        MiddleNextItem.IsChecked = action == TrayMiddleAction.NextOutput;
         _loadingSettings = false;
     }
 
@@ -1269,16 +1397,45 @@ public partial class MainWindow : Window
         Refresh(force: true);
     }
 
-    private void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    private void OnlyPlayingSwitch_Click(object sender, RoutedEventArgs e)
     {
-        try
+        if (_loadingSettings) return;
+        _settings.Current.OnlyPlayingApps = OnlyPlayingSwitch.IsChecked == true;
+        _settings.Save();
+        Refresh(force: true);
+    }
+
+    private void DeviceToastSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        _settings.Current.DeviceSwitchToast = DeviceToastSwitch.IsChecked == true;
+        _settings.Save();
+        if (!_settings.Current.DeviceSwitchToast)
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(RepoReleasesUrl)
-            {
-                UseShellExecute = true
-            });
+            _pendingOutChange = _pendingInChange = false;
+            _deviceToastTimer?.Stop();
+            _deviceToast.HideNow();
         }
-        catch { }
+    }
+
+    private void WheelStep_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        if (sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int step)) return;
+        step = Math.Clamp(step, 1, 5);
+        if (_settings.Current.WheelStep == step) return;
+        _settings.Current.WheelStep = step;
+        _settings.Save();
+        WheelStepHint.Text = $"每格滚动调整 {step}% 音量";
+    }
+
+    private void TrayMiddle_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        if (sender is not RadioButton rb || !Enum.TryParse<TrayMiddleAction>(rb.Tag?.ToString(), out var action)) return;
+        if (_settings.Current.TrayMiddleClick == action) return;
+        _settings.Current.TrayMiddleClick = action;
+        _settings.Save();
     }
 
     private void Reset_Click(object sender, RoutedEventArgs e)
@@ -1288,7 +1445,7 @@ public partial class MainWindow : Window
         try
         {
             result = MessageBox.Show(this,
-                "确定恢复默认设置吗？\n会重置开关、以及为各输出设备记忆的应用音量配置。",
+                "确定恢复默认设置吗？\n会重置开关、托盘与通知选项，以及为各输出设备记忆的应用音量配置。",
                 "VolumePop", MessageBoxButton.YesNo, MessageBoxImage.Question);
         }
         finally
@@ -1302,6 +1459,9 @@ public partial class MainWindow : Window
         LoadSettingsUi();
         _outputId = null;
         _inputId = null;
+        _pendingOutChange = _pendingInChange = false;
+        _deviceToastTimer?.Stop();
+        _deviceToast.HideNow();
         Refresh(force: true);
     }
 }

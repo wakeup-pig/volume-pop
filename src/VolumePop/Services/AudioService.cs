@@ -31,14 +31,14 @@ public class AudioService
     private AppResolver.ProcessSnapshot? _processSnapshot;
     private EndpointNotify? _notify;
 
-    /// <summary>Raised (on a COM thread) when the default playback device changes.</summary>
-    public event Action? DefaultOutputChanged;
+    /// <summary>Raised (on a COM thread) when the default playback (Render) or recording (Capture) device changes.</summary>
+    public event Action<DataFlow>? DefaultDeviceChanged;
 
     public AudioService()
     {
         try
         {
-            _notify = new EndpointNotify(() => DefaultOutputChanged?.Invoke());
+            _notify = new EndpointNotify(flow => DefaultDeviceChanged?.Invoke(flow));
             _enumerator.RegisterEndpointNotificationCallback(_notify);
         }
         catch { _notify = null; }
@@ -46,8 +46,8 @@ public class AudioService
 
     private sealed class EndpointNotify : IMMNotificationClient
     {
-        private readonly Action _onDefaultOutput;
-        public EndpointNotify(Action onDefaultOutput) => _onDefaultOutput = onDefaultOutput;
+        private readonly Action<DataFlow> _onDefaultDevice;
+        public EndpointNotify(Action<DataFlow> onDefaultDevice) => _onDefaultDevice = onDefaultDevice;
 
         public void OnDeviceStateChanged(string deviceId, DeviceState newState) { }
         public void OnDeviceAdded(string pwstrDeviceId) { }
@@ -56,8 +56,9 @@ public class AudioService
 
         public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
         {
-            if (flow != DataFlow.Render || role != Role.Multimedia) return;
-            try { _onDefaultOutput(); } catch { }
+            if (role != Role.Multimedia) return;
+            if (flow != DataFlow.Render && flow != DataFlow.Capture) return;
+            try { _onDefaultDevice(flow); } catch { }
         }
     }
 
@@ -205,7 +206,7 @@ public class AudioService
     /// Idle background helpers without any window (e.g. a lighting service holding a silent session)
     /// are skipped, mirroring the Windows volume mixer.
     /// </summary>
-    public List<SessionInfo> GetSessions(MMDevice device, bool includeSystem, bool hideWallpaper, int selfPid)
+    public List<SessionInfo> GetSessions(MMDevice device, bool includeSystem, bool hideWallpaper, int selfPid, bool onlyPlaying = false)
     {
         var found = new Dictionary<string, (AudioSessionControl control, bool active, int pid, bool isSystem, AppIdentity? id)>(StringComparer.OrdinalIgnoreCase);
         var list = new List<SessionInfo>();
@@ -243,6 +244,7 @@ public class AudioService
                     if (!includeSystem) continue;
                     string sysKey = "sys";
                     bool sysActive = state == AudioSessionState.AudioSessionStateActive;
+                    if (onlyPlaying && !sysActive) continue;
                     if (!found.TryGetValue(sysKey, out var prevSys) || (sysActive && !prevSys.active))
                         found[sysKey] = (session, sysActive, 0, true, null);
                     continue;
@@ -261,6 +263,7 @@ public class AudioService
                 if (identity.Key == "pid:" + selfPid) continue;
 
                 bool active = state == AudioSessionState.AudioSessionStateActive;
+                if (onlyPlaying && !active) continue;
                 if (identity.IsWallpaper && hideWallpaper) continue;
 
                 // Idle background helper (service / hidden helper) without any window: the native

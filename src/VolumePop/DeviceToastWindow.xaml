@@ -1,0 +1,74 @@
+<Window x:Class="VolumePop.DeviceToastWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VolumePop"
+        Width="304"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ShowActivated="False"
+        Focusable="False"
+        WindowStartupLocation="Manual"
+        FontFamily="{StaticResource UiFont}"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        Opacity="0">
+  <!-- Bottom-right toast shown when the default speaker or microphone changes (opt-in in settings).
+       Only the device that changed is listed; its glyph says whether it is the speaker or the mic. -->
+  <Grid Margin="10" IsHitTestVisible="False">
+    <Border Background="{DynamicResource CardBrush}"
+            BorderBrush="{DynamicResource SetBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="10"
+            Padding="14,12,14,13">
+      <Border.RenderTransform>
+        <TranslateTransform x:Name="Slide" Y="0"/>
+      </Border.RenderTransform>
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="22" ShadowDepth="5" Direction="270" Opacity="0.32" Color="#000000"/>
+      </Border.Effect>
+      <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="1,0,0,9">
+          <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+          <TextBlock Text="音频设备已切换" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource ChipLabelBrush}"
+                     VerticalAlignment="Center" Margin="6,0,0,0"/>
+        </StackPanel>
+
+        <!-- speaker (visible only when the default output changed) -->
+        <Grid x:Name="OutRow" Margin="0,0,0,8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Border x:Name="OutBadge" Grid.Column="0" Width="30" Height="30" CornerRadius="7" Background="{DynamicResource SlotBrush}">
+            <TextBlock x:Name="OutGlyph" Text="&#xE767;" FontFamily="{StaticResource GlyphFont}" FontSize="15"
+                       Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock x:Name="OutName" Grid.Column="1" Text="—" FontSize="13.5" FontWeight="SemiBold"
+                     Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" Margin="10,0,0,0"
+                     TextTrimming="CharacterEllipsis"/>
+        </Grid>
+
+        <!-- microphone (visible only when the default input changed) -->
+        <Grid x:Name="InRow">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Border x:Name="InBadge" Grid.Column="0" Width="30" Height="30" CornerRadius="7" Background="{DynamicResource SlotBrush}">
+            <TextBlock x:Name="InGlyph" Text="&#xE720;" FontFamily="{StaticResource GlyphFont}" FontSize="15"
+                       Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock x:Name="InName" Grid.Column="1" Text="—" FontSize="13.5" FontWeight="SemiBold"
+                     Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" Margin="10,0,0,0"
+                     TextTrimming="CharacterEllipsis"/>
+        </Grid>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

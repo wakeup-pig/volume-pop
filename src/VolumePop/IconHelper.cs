@@ -4,7 +4,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
 
 namespace VolumePop;
 
@@ -112,15 +111,25 @@ internal static class IconHelper
         {
             using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/" + name))?.Stream;
             if (stream == null) return null;
-            var icon = new Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+            int cx = GetSystemMetrics(SmCxSmIcon);
+            int cy = GetSystemMetrics(SmCySmIcon);
+            var icon = new Drawing.Icon(stream, new Drawing.Size(cx > 0 ? cx : 16, cy > 0 ? cy : 16));
             TrayIcons[name] = icon;
             return icon;
         }
         catch { return null; }
     }
 
+    private static int GetSystemMetrics(int index) => NativeMethods.GetSystemMetrics(index);
+
+    private const int SmCxSmIcon = 49;
+    private const int SmCySmIcon = 50;
+
     private static class NativeMethods
     {
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int nIndex);
+
         [DllImport("gdi32.dll")]
         public static extern bool DeleteObject(IntPtr hObject);
 

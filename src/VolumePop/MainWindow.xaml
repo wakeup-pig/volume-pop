@@ -98,11 +98,8 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="&#xE720;" FontFamily="{StaticResource GlyphFont}" FontSize="14"
                            Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                  <TextBlock Text="麦克风" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}"/>
-                  <TextBlock x:Name="MicChipName" Text="—" FontSize="13" Foreground="{DynamicResource InkBrush}"
-                             TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
-                </StackPanel>
+                <TextBlock x:Name="MicChipName" Grid.Column="1" Text="—" FontSize="13" Foreground="{DynamicResource InkBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="MicChev" Grid.Column="2" Text="&#xE70D;" FontFamily="{StaticResource GlyphFont}" FontSize="9"
                            Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="6,0,0,0" RenderTransformOrigin="0.5,0.5">
                   <TextBlock.RenderTransform><RotateTransform Angle="0"/></TextBlock.RenderTransform>
@@ -119,11 +116,8 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="&#xE767;" FontFamily="{StaticResource GlyphFont}" FontSize="14"
                            Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                  <TextBlock Text="扬声器" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}"/>
-                  <TextBlock x:Name="SpkChipName" Text="—" FontSize="13" Foreground="{DynamicResource InkBrush}"
-                             TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
-                </StackPanel>
+                <TextBlock x:Name="SpkChipName" Grid.Column="1" Text="—" FontSize="13" Foreground="{DynamicResource InkBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="SpkChev" Grid.Column="2" Text="&#xE70D;" FontFamily="{StaticResource GlyphFont}" FontSize="9"
                            Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="6,0,0,0" RenderTransformOrigin="0.5,0.5">
                   <TextBlock.RenderTransform><RotateTransform Angle="0"/></TextBlock.RenderTransform>
@@ -157,66 +151,93 @@
           </Grid>
 
           <StackPanel Margin="14,0,12,12">
+            <!-- ===== general ===== -->
             <TextBlock Text="常规" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="2,8,0,5"/>
 
             <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
               <StackPanel>
                 <Grid Height="44" Margin="12,0,11,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="开机自动启动" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
-                  <ToggleButton x:Name="AutoStartSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center"
+                  <TextBlock Text="开机自动启动" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                  <ToggleButton x:Name="AutoStartSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                 Click="AutoStartSwitch_Click"/>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
                 <Grid Height="44" Margin="12,0,11,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="隐藏系统声音" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
-                  <ToggleButton x:Name="HideSystemSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center"
+                  <TextBlock Text="隐藏系统声音" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                  <ToggleButton x:Name="HideSystemSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                 Click="HideSystemSwitch_Click"/>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
                 <Grid Height="44" Margin="12,0,11,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="隐藏 Wallpaper" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
-                  <ToggleButton x:Name="HideWallpaperSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center"
+                  <TextBlock Text="隐藏 Wallpaper" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                  <ToggleButton x:Name="HideWallpaperSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                 Click="HideWallpaperSwitch_Click"/>
+                </Grid>
+                <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
+                <Grid Height="54" Margin="12,0,11,0">
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="仅显示正在发声的应用" FontSize="13" Foreground="{DynamicResource InkBrush}"/>
+                    <TextBlock Text="没有在播放声音的应用不再列出" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}" Margin="0,2,0,0"/>
+                  </StackPanel>
+                  <ToggleButton x:Name="OnlyPlayingSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                Click="OnlyPlayingSwitch_Click"/>
                 </Grid>
               </StackPanel>
             </Border>
 
-            <TextBlock Text="关于" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="2,12,0,5"/>
+            <!-- ===== tray icon ===== -->
+            <TextBlock Text="托盘图标" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="2,12,0,5"/>
 
             <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
               <StackPanel>
-                <Grid Height="44" Margin="12,0,7,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center">
-                    <Run Text="VolumePop"/><Run x:Name="VersionRun" Text=" v1.0.0" Foreground="{DynamicResource SubTextBrush}" FontWeight="Normal"/>
-                  </TextBlock>
-                  <Button Grid.Column="1" Content="检查更新" Style="{StaticResource LinkButtonStyle}" Click="CheckUpdate_Click" VerticalAlignment="Center"/>
+                <Grid Height="52" Margin="12,0,10,0">
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="滚轮步长" FontSize="13" Foreground="{DynamicResource InkBrush}"/>
+                    <TextBlock x:Name="WheelStepHint" Text="每格滚动调整 3% 音量" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}" Margin="0,2,0,0"/>
+                  </StackPanel>
+                  <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="{DynamicResource SlotBrush}" CornerRadius="7" Padding="2">
+                    <StackPanel Orientation="Horizontal">
+                      <RadioButton x:Name="Step1" Content="1%" Tag="1" Style="{StaticResource SegmentStyle}" GroupName="WheelStep" Checked="WheelStep_Checked"/>
+                      <RadioButton x:Name="Step2" Content="2%" Tag="2" Style="{StaticResource SegmentStyle}" GroupName="WheelStep" Checked="WheelStep_Checked"/>
+                      <RadioButton x:Name="Step3" Content="3%" Tag="3" Style="{StaticResource SegmentStyle}" GroupName="WheelStep" Checked="WheelStep_Checked"/>
+                      <RadioButton x:Name="Step4" Content="4%" Tag="4" Style="{StaticResource SegmentStyle}" GroupName="WheelStep" Checked="WheelStep_Checked"/>
+                      <RadioButton x:Name="Step5" Content="5%" Tag="5" Style="{StaticResource SegmentStyle}" GroupName="WheelStep" Checked="WheelStep_Checked"/>
+                    </StackPanel>
+                  </Border>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                <Grid Height="44" Margin="12,0,7,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="恢复默认设置" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
-                  <Button Grid.Column="1" Content="重置" Style="{StaticResource LinkButtonStyle}" Foreground="#C42B1C" Click="Reset_Click" VerticalAlignment="Center"/>
-                </Grid>
+                <TextBlock Text="鼠标中键单击托盘图标" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="12,9,0,3"/>
+                <RadioButton x:Name="MiddleNoneItem" Content="不执行操作" Tag="None" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
+                <RadioButton x:Name="MiddleMuteItem" Content="静音 / 取消静音" Tag="ToggleMute" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
+                <RadioButton x:Name="MiddleNextItem" Content="切换到下一输出设备" Tag="NextOutput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
+                <Border Height="6"/>
               </StackPanel>
+            </Border>
+
+            <!-- ===== notifications ===== -->
+            <TextBlock Text="通知" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="2,12,0,5"/>
+
+            <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
+              <Grid Height="54" Margin="12,0,11,0">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,50,0">
+                  <TextBlock Text="设备切换提示" FontSize="13" Foreground="{DynamicResource InkBrush}"/>
+                  <TextBlock Text="切换扬声器或麦克风时，在右下角提示当前设备" FontSize="10.5" Foreground="{DynamicResource SubTextBrush}" Margin="0,2,0,0"
+                             TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <ToggleButton x:Name="DeviceToastSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
+                              Click="DeviceToastSwitch_Click"/>
+              </Grid>
+            </Border>
+
+            <!-- ===== reset ===== -->
+            <TextBlock Text="重置" FontSize="11.5" Foreground="{DynamicResource SubTextBrush}" Margin="2,12,0,5"/>
+
+            <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
+              <Grid Height="44" Margin="12,0,7,0">
+                <TextBlock Text="恢复默认设置" FontSize="13" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                <Button Content="重置" Style="{StaticResource LinkButtonStyle}" Foreground="#C42B1C" Click="Reset_Click"
+                        VerticalAlignment="Center" HorizontalAlignment="Right"/>
+              </Grid>
             </Border>
           </StackPanel>
         </StackPanel>

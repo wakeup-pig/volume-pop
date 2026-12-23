@@ -2,15 +2,13 @@ using System.Windows;
 using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using VolumePop.Services;
-using Forms = System.Windows.Forms;
-using Drawing = System.Drawing;
 
 namespace VolumePop;
 
 public partial class App : Application
 {
     private Mutex? _mutex;
-    private Forms.NotifyIcon? _tray;
+    private TrayIconHost? _tray;
     private MainWindow? _window;
 
     // Tray speaker icon state: keyboard / system volume changes arrive through OnVolumeNotification,
@@ -19,6 +17,7 @@ public partial class App : Application
     private bool _hasTrayVolume;
     private bool _trayMuted;
     private int _trayLevel = -1;
+    private string _trayTip = string.Empty;
 
     public SettingsService Settings { get; private set; } = null!;
     public AudioService Audio { get; private set; } = null!;
@@ -40,7 +39,7 @@ public partial class App : Application
         Settings.ApplyAutoStart();
         if (ShortcutService.Ensure(Settings.Current)) Settings.Save();
         Audio = new AudioService();
-        Audio.DefaultOutputChanged += OnDefaultOutputChanged;
+        Audio.DefaultDeviceChanged += OnDefaultDeviceChanged;
 
         _window = new MainWindow(Settings, Audio, OnOutputVolumeRead);
         MainWindow = _window;
@@ -61,26 +60,11 @@ public partial class App : Application
 
     private void CreateTray()
     {
-        _tray = new Forms.NotifyIcon
-        {
-            Icon = IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon() ?? Drawing.SystemIcons.Application,
-            Text = "VolumePop · 音量",
-            Visible = true
-        };
-
-        _tray.MouseClick += (_, args) =>
-        {
-            if (args.Button == Forms.MouseButtons.Left)
-                Dispatcher.Invoke(() => _window?.ToggleFromTray());
-            else if (args.Button == Forms.MouseButtons.Middle)
-                Dispatcher.Invoke(() => _window?.ToggleSpeakerMuteFromTray());
-        };
-        // Right click: our own Win11 style WPF menu (设置 / 退出) instead of the classic WinForms one.
-        _tray.MouseUp += (_, args) =>
-        {
-            if (args.Button == Forms.MouseButtons.Right)
-                Dispatcher.BeginInvoke(new Action(ShowTrayMenu));
-        };
+        _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
+        _tray.LeftClick += () => _window?.ToggleFromTray();
+        _tray.RightClick += ShowTrayMenu;
+        _tray.MiddleClick += () => _window?.HandleTrayMiddleClick();
+        _tray.Wheel += delta => _window?.AdjustTrayWheel(delta);
     }
 
     private TrayMenuWindow? _trayMenu;
@@ -114,9 +98,18 @@ public partial class App : Application
         if (muted.HasValue && volume.HasValue) SetTrayVolume(muted.Value, volume.Value);
     }
 
-    private void OnDefaultOutputChanged()
+    private void OnDefaultDeviceChanged(DataFlow flow)
     {
-        try { Dispatcher.BeginInvoke(SyncTrayFromDevice); } catch { }
+        try
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (flow == DataFlow.Render) SyncTrayFromDevice();
+                else _window?.RefreshNow();
+                _window?.OnDefaultDeviceChanged(flow == DataFlow.Render, flow == DataFlow.Capture);
+            }));
+        }
+        catch { }
     }
 
     private bool _volumeNotifyQueued;
@@ -184,15 +177,27 @@ public partial class App : Application
         try
         {
             int level = muted ? 0 : volumePercent >= 67 ? 3 : volumePercent >= 34 ? 2 : volumePercent > 0.5 ? 1 : 0;
-            // Fast path for the 1 s refresh: same visual state, no registry read / icon swap.
-            if (_hasTrayVolume && muted == _trayMuted && level == _trayLevel) return;
+            int pct = (int)Math.Round(Math.Clamp(volumePercent, 0, 100));
+            string tip = muted ? "VolumePop · 已静音" : $"VolumePop · 音量 {pct}%";
 
-            var icon = IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), muted, volumePercent);
-            if (icon == null) return;
-            _hasTrayVolume = true;
-            _trayMuted = muted;
-            _trayLevel = level;
-            if (_tray != null) _tray.Icon = icon;
+            // Fast path for the 1 s refresh: same visual state, no icon swap.
+            bool sameIcon = _hasTrayVolume && muted == _trayMuted && level == _trayLevel;
+            if (!sameIcon)
+            {
+                var icon = IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), muted, volumePercent);
+                if (icon != null)
+                {
+                    _hasTrayVolume = true;
+                    _trayMuted = muted;
+                    _trayLevel = level;
+                    _tray?.SetIcon(icon);
+                }
+            }
+            if (tip != _trayTip)
+            {
+                _trayTip = tip;
+                _tray?.SetToolTip(tip);
+            }
         }
         catch { }
     }
@@ -215,17 +220,9 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
-        try { Audio.DefaultOutputChanged -= OnDefaultOutputChanged; } catch { }
+        try { Audio.DefaultDeviceChanged -= OnDefaultDeviceChanged; } catch { }
         UnhookDefaultOutput();
-        try
-        {
-            if (_tray != null)
-            {
-                _tray.Visible = false;
-                _tray.Dispose();
-            }
-        }
-        catch { }
+        try { _tray?.Dispose(); } catch { }
         try { _mutex?.ReleaseMutex(); } catch { }
         _mutex?.Dispose();
         base.OnExit(e);

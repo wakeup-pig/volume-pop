@@ -10,16 +10,33 @@ public class AppVolumeSetting
     public bool Mute { get; set; }
 }
 
+/// <summary>What a middle click on the tray icon does.</summary>
+public enum TrayMiddleAction
+{
+    None = 0,
+    ToggleMute = 1,
+    NextOutput = 2
+}
+
 public class AppSettings
 {
-    /// <summary>2 = defaults changed to "hide system sounds + hide wallpaper + auto start" all on.</summary>
+    /// <summary>3 = tray middle click / wheel step / device toast / only-playing filter.</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     public bool AutoStart { get; set; } = true;
     public bool HideSystemSounds { get; set; } = true;
     /// <summary>Hide Wallpaper Engine (wallpaper32.exe) rows; it rarely plays audio.</summary>
     public bool HideWallpaper { get; set; } = true;
+    /// <summary>Only list applications that are currently playing audio.</summary>
+    public bool OnlyPlayingApps { get; set; }
+
+    /// <summary>Mouse wheel step in percent (1–5, factory default 3).</summary>
+    public int WheelStep { get; set; } = 3;
+    /// <summary>Action for a middle click on the tray icon (factory default: toggle mute).</summary>
+    public TrayMiddleAction TrayMiddleClick { get; set; } = TrayMiddleAction.ToggleMute;
+    /// <summary>Show a bottom-right notification when the default speaker / microphone changes.</summary>
+    public bool DeviceSwitchToast { get; set; }
 
     /// <summary>Desktop / Start-menu shortcuts were created for <see cref="ShortcutExe"/>.</summary>
     public bool ShortcutsCreated { get; set; }
@@ -78,12 +95,18 @@ public class SettingsService
                     if (doc.RootElement.TryGetProperty("SchemaVersion", out var sv) && sv.TryGetInt32(out var ver))
                         fileSchema = ver;
                 }
-                if (fileSchema < AppSettings.CurrentSchemaVersion)
+                if (fileSchema < 2)
                 {
-                    Current.SchemaVersion = AppSettings.CurrentSchemaVersion;
+                    // v2: the three switches default to ON (hide system sounds, hide Wallpaper, auto start).
                     Current.AutoStart = true;
                     Current.HideSystemSounds = true;
                     Current.HideWallpaper = true;
+                }
+                if (fileSchema < AppSettings.CurrentSchemaVersion)
+                {
+                    Current.SchemaVersion = AppSettings.CurrentSchemaVersion;
+                    if (Current.WheelStep < 1 || Current.WheelStep > 5) Current.WheelStep = 3;
+                    if (!Enum.IsDefined(Current.TrayMiddleClick)) Current.TrayMiddleClick = TrayMiddleAction.ToggleMute;
                     Save();
                 }
             }
