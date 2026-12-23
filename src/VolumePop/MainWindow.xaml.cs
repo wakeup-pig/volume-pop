@@ -34,6 +34,8 @@ public partial class MainWindow : Window
     private readonly DeviceToastWindow _deviceToast = new();
     private DispatcherTimer? _deviceToastTimer;
     private bool _pendingOutChange, _pendingInChange;
+    private long _suppressToastUntil;
+    private readonly List<(TextBlock Text, FrameworkElement Clip)> _menuMarquee = new();
 
     /// <summary>Screen X (physical pixels) of the tray icon; the volume OSD centres on it.</summary>
     public Func<double?>? TrayCenterX { get; set; }
@@ -53,7 +55,8 @@ public partial class MainWindow : Window
     private bool _refreshing;
     private bool _loadingSettings;
     private bool _allowClose;
-    private bool _spkDragging;    private bool _micDragging;
+    private bool _spkDragging;
+    private bool _micDragging;
     private bool _menuClosing;
     private int _menuGen;
     private int _sizeGen;
@@ -507,6 +510,8 @@ public partial class MainWindow : Window
     public void OnDefaultDeviceChanged(bool outputChanged, bool inputChanged)
     {
         if (!_settings.Current.DeviceSwitchToast) return;
+        // Switching a device from the panel's own menu needs no toast: the panel is right there.
+        if (Environment.TickCount64 < _suppressToastUntil) return;
         _pendingOutChange |= outputChanged;
         _pendingInChange |= inputChanged;
         if (_deviceToastTimer == null)
@@ -885,15 +890,15 @@ public partial class MainWindow : Window
             if (row.MutedVisual != true)
             {
                 float? raw = AudioService.TryGetPeak(row.Session);
-                // MasterPeakValue stays small for most music / speech: lift it so the live band is
-                // clearly visible on the track, capped so it never runs past the slider ends.
-                if (raw.HasValue && raw.Value > 0.0005f)
-                    target = Math.Min(1.0, Math.Pow(raw.Value, 0.58) * 1.22);
+                // MasterPeakValue stays small for most music / speech; a gentle lift keeps the
+                // band visible without ever sweeping far across the track.
+                if (raw.HasValue && raw.Value > 0.002f)
+                    target = Math.Min(0.85, Math.Pow(raw.Value, 0.72) * 0.95);
             }
             double p = row.Peak;
             if (target >= p) p = target;          // instant attack
-            else p = Math.Max(target, p - 0.048); // soft decay (~0.8 s from full to silence)
-            if (p < 0.03) p = 0;
+            else p = Math.Max(target, p - 0.032); // soft decay (~1.3 s from full to silence)
+            if (p < 0.035) p = 0;
             row.Peak = p;
             ApplyPeak(row);
         }
@@ -1097,15 +1102,15 @@ public partial class MainWindow : Window
         var peakLayer = new Grid
         {
             Margin = new Thickness(14, 0, 14, 0),
-            Height = 6,
+            Height = 4,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false
         };
         var peakBrush = (Brush)FindResource("LivePeakBrush");
         var peakLeft = new Border
         {
-            Height = 6,
-            CornerRadius = new CornerRadius(3),
+            Height = 4,
+            CornerRadius = new CornerRadius(2),
             Background = peakBrush,
             HorizontalAlignment = HorizontalAlignment.Left,
             Width = 0,
@@ -1113,8 +1118,8 @@ public partial class MainWindow : Window
         };
         var peakRight = new Border
         {
-            Height = 6,
-            CornerRadius = new CornerRadius(3),
+            Height = 4,
+            CornerRadius = new CornerRadius(2),
             Background = peakBrush,
             HorizontalAlignment = HorizontalAlignment.Left,
             Width = 0,
@@ -1429,25 +1434,28 @@ public partial class MainWindow : Window
         var live = (Brush)FindResource("LiveBrush");
         var glyphFont = (FontFamily)FindResource("GlyphFont");
 
+        _menuMarquee.Clear();
         foreach (var dev in devices)
         {
-            string name;
+            string full;
             string id;
-            try { name = FriendlyOf(dev); id = dev.ID; }
+            try { full = FriendlyOf(dev); id = dev.ID; }
             catch { continue; }
+            string shown = ShortName(full);
 
             var btn = new Button
             {
                 Style = (Style)FindResource("MenuItemButtonStyle"),
-                ToolTip = name
+                ToolTip = full
             };
 
-            // No text inside the menu: each row just carries the microphone / speaker glyph and
-            // the green dot on the device that is currently the default (hovering names it).
+            // Each row: green dot (current default) · microphone / speaker glyph · device name
+            // ("K02BS", "EDIFIER M30" — the generic 扬声器 / 麦克风 prefix is dropped, like the
+            // chip below). Names wider than the menu scroll sideways inside their clip.
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(21) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
 
             var dot = new Ellipse
             {
@@ -1467,16 +1475,37 @@ public partial class MainWindow : Window
                 FontFamily = glyphFont,
                 FontSize = 15,
                 Foreground = ink,
-                HorizontalAlignment = HorizontalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(icon, 1);
             grid.Children.Add(icon);
 
+            var clip = new Grid { ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock
+            {
+                Text = shown,
+                FontSize = 12.5,
+                Foreground = ink,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            var strip = new StackPanel { Orientation = Orientation.Horizontal };
+            strip.Children.Add(label);
+            clip.Children.Add(strip);
+            Grid.SetColumn(clip, 2);
+            grid.Children.Add(clip);
+            _menuMarquee.Add((label, clip));
+
             btn.Content = grid;
             btn.Click += (_, _) =>
             {
                 CloseDeviceMenu(animate: true);
+                // Our own menu choice: silence the device-switch toast for this change.
+                _suppressToastUntil = Environment.TickCount64 + 1500;
+                _pendingOutChange = _pendingInChange = false;
+                _deviceToastTimer?.Stop();
                 bool ok = AudioService.SetDefault(dev, capture);
                 if (ok)
                 {
@@ -1520,6 +1549,31 @@ public partial class MainWindow : Window
         MenuBorder.BeginAnimation(OpacityProperty, fade);
 
         SetChevron(chevron, 180);
+        if (_menuMarquee.Count > 0)
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(StartMenuMarquee));
+    }
+
+    /// <summary>Device names wider than their row scroll left / right while the menu is open.</summary>
+    private void StartMenuMarquee()
+    {
+        if (!DevicePopup.IsOpen) return;
+        foreach (var (label, clip) in _menuMarquee)
+        {
+            double avail = clip.ActualWidth, natural = label.ActualWidth;
+            if (avail < 12 || natural <= avail + 1.5) continue;
+            double travel = natural - avail + 2;
+            var tt = new TranslateTransform();
+            label.RenderTransform = tt;
+            var anim = new DoubleAnimation(0, -travel, TimeSpan.FromSeconds(Math.Clamp(travel / 26.0, 1.2, 4.0)))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(650),
+                AutoReverse = true,
+                RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            tt.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+        _menuMarquee.Clear();
     }
 
     private void DevicePopup_Closed(object? sender, EventArgs e)
@@ -1533,6 +1587,7 @@ public partial class MainWindow : Window
         SetChevron(MicChev, 0);
         SetChevron(SpkChev, 0);
         _menuAnchor = null;
+        _menuMarquee.Clear();
     }
 
     private static void SetChevron(TextBlock chev, double angle)

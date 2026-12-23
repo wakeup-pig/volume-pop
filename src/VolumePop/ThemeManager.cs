@@ -34,7 +34,11 @@ public static class ThemeManager
         ("OsdInkBrush",      "#191919", "#FFFFFF"),
         ("OsdTrackBrush",    "#ABABAD", "#66666C"),
         ("OsdFillBrush",     "#2E7CD6", "#5AB4F7"),
-        ("LivePeakBrush",    "#00407F", "#7CC4FF"),
+        ("LivePeakBrush",    "#4F9BF0", "#82C4FF"),
+        ("DangerInkBrush",        "#C42B1C", "#FF8B80"),
+        ("DangerSoftBrush",       "#16C42B1C", "#26FF8B80"),
+        ("DangerSoftHoverBrush",  "#26C42B1C", "#3AFF8B80"),
+        ("DangerSoftPressedBrush","#36C42B1C", "#4DFF8B80"),
     };
 
     public static bool IsDark { get; private set; }

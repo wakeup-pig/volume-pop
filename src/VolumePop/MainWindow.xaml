@@ -149,8 +149,13 @@
             </Button>
             <TextBlock Grid.Column="1" Text="设置" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}"
                        VerticalAlignment="Center" Margin="8,0,0,0"/>
-            <Button x:Name="ResetBtn" Grid.Column="2" Content="恢复默认" Style="{StaticResource LinkButtonStyle}" Foreground="#C42B1C"
-                    Click="Reset_Click" ToolTip="恢复默认设置" VerticalAlignment="Center" Margin="0,0,2,0"/>
+            <Button x:Name="ResetBtn" Grid.Column="2" Style="{StaticResource ResetPillStyle}"
+                    Click="Reset_Click" ToolTip="恢复默认设置" VerticalAlignment="Center" Margin="0,0,2,0">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE7A7;" FontFamily="{StaticResource GlyphFont}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,1"/>
+                <TextBlock Text="恢复默认" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
           </Grid>
 
           <StackPanel Margin="14,0,12,12">
@@ -227,15 +232,27 @@
         </StackPanel>
 
         <!-- ============ in-panel confirmation overlay (replaces the native message box) ============ -->
-        <Border x:Name="ConfirmLayer" Visibility="Collapsed" Background="#59000000" CornerRadius="9">
-          <Border Width="272" Background="{DynamicResource CardBrush}" CornerRadius="8" Padding="16,14,16,12"
+        <Border x:Name="ConfirmLayer" Visibility="Collapsed" Background="#66000000" CornerRadius="9">
+          <Border Width="284" Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="16,15,16,13"
                   HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Border.Effect>
+              <DropShadowEffect BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="0.28" Color="#000000"/>
+            </Border.Effect>
             <StackPanel>
-              <TextBlock x:Name="ConfirmTitle" Text="恢复默认设置？" FontSize="14" FontWeight="SemiBold"
-                         Foreground="{DynamicResource InkBrush}"/>
-              <TextBlock x:Name="ConfirmBody" Text="会重置所有开关、托盘与通知选项，以及为各输出设备记忆的应用音量配置。"
+              <StackPanel Orientation="Horizontal">
+                <Border Style="{StaticResource DialogIconBadge}">
+                  <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource GlyphFont}" FontSize="13"
+                             Foreground="{DynamicResource DangerInkBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center" Margin="10,0,0,0">
+                  <TextBlock x:Name="ConfirmTitle" Text="恢复默认设置？" FontSize="13.5" FontWeight="SemiBold"
+                             Foreground="{DynamicResource InkBrush}"/>
+                  <TextBlock Text="所有设置都会回到初始状态" FontSize="11" Foreground="{DynamicResource SubTextBrush}" Margin="0,1,0,0"/>
+                </StackPanel>
+              </StackPanel>
+              <TextBlock x:Name="ConfirmBody" Text="会重置全部开关、托盘与通知选项，以及为各输出设备记忆的应用音量。"
                          FontSize="12" Foreground="{DynamicResource SubTextBrush}" TextWrapping="Wrap"
-                         LineHeight="18" Margin="0,7,0,14"/>
+                         LineHeight="18" Margin="0,11,0,13"/>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="ConfirmCancelBtn" Content="取消" Style="{StaticResource DialogButtonStyle}"
                         Click="CancelReset_Click" Margin="0,0,8,0"/>
