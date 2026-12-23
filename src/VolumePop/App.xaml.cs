@@ -38,6 +38,7 @@ public partial class App : Application
 
         Settings = new SettingsService();
         Settings.ApplyAutoStart();
+        if (ShortcutService.Ensure(Settings.Current)) Settings.Save();
         Audio = new AudioService();
         Audio.DefaultOutputChanged += OnDefaultOutputChanged;
 
@@ -67,21 +68,6 @@ public partial class App : Application
             Visible = true
         };
 
-        // Native-style tray menu: only Settings and Exit.
-        var menu = new Forms.ContextMenuStrip();
-        var settingsItem = new Forms.ToolStripMenuItem("设置");
-        settingsItem.Click += (_, _) => Dispatcher.Invoke(() => _window?.ShowNearTray(showSettings: true));
-        var exitItem = new Forms.ToolStripMenuItem("退出");
-        exitItem.Click += (_, _) => Dispatcher.Invoke(() =>
-        {
-            _window?.AllowClose();
-            Shutdown(0);
-        });
-        menu.Items.Add(settingsItem);
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(exitItem);
-        _tray.ContextMenuStrip = menu;
-
         _tray.MouseClick += (_, args) =>
         {
             if (args.Button == Forms.MouseButtons.Left)
@@ -89,6 +75,35 @@ public partial class App : Application
             else if (args.Button == Forms.MouseButtons.Middle)
                 Dispatcher.Invoke(() => _window?.ToggleSpeakerMuteFromTray());
         };
+        // Right click: our own Win11 style WPF menu (设置 / 退出) instead of the classic WinForms one.
+        _tray.MouseUp += (_, args) =>
+        {
+            if (args.Button == Forms.MouseButtons.Right)
+                Dispatcher.BeginInvoke(new Action(ShowTrayMenu));
+        };
+    }
+
+    private TrayMenuWindow? _trayMenu;
+
+    private void ShowTrayMenu()
+    {
+        if (_trayMenu != null)
+        {
+            // right click again while the menu is open: toggle it closed
+            try { _trayMenu.Dismiss(); } catch { }
+            _trayMenu = null;
+            return;
+        }
+        var menu = new TrayMenuWindow();
+        _trayMenu = menu;
+        menu.SettingsRequested += () => _window?.ShowNearTray(showSettings: true);
+        menu.ExitRequested += () =>
+        {
+            _window?.AllowClose();
+            Shutdown(0);
+        };
+        menu.Closed += (_, _) => { if (ReferenceEquals(_trayMenu, menu)) _trayMenu = null; };
+        menu.ShowNearTray();
     }
 
     /* ================= tray icon follows the default output volume ================= */

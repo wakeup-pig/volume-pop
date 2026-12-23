@@ -17,8 +17,9 @@ public partial class MainWindow : Window
     private const int WheelStep = 5;
     private const double SlideDistance = 36;   // px the flyout travels during the open / close animation
     // Native-feeling motion: long, soft landing (sine ease-out) and a gentle start when leaving.
-    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(380);
-    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(290);
+    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(230);
+    private static readonly TimeSpan PageHeightDuration = TimeSpan.FromMilliseconds(260);
     private const string RepoReleasesUrl = "https://github.com/wakeup-pig/volume-pop/releases";
 
     private readonly SettingsService _settings;
@@ -258,7 +259,8 @@ public partial class MainWindow : Window
         double from = wasVisible ? currentY : SlideDistance;
         var slide = new DoubleAnimation(from, 0, OpenDuration)
         {
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
+            // fast lift-off then a soft landing, like the native taskbar flyouts
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         slide.Completed += (_, _) =>
         {
@@ -360,7 +362,7 @@ public partial class MainWindow : Window
         double from = CardSlide.Y;
         var slide = new DoubleAnimation(from, SlideDistance, CloseDuration)
         {
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseIn }
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
         slide.Completed += (_, _) =>
         {
@@ -762,7 +764,7 @@ public partial class MainWindow : Window
         // ---- percentage ----
         var pct = new TextBlock
         {
-            FontSize = 13.5,
+            FontSize = 12.5,
             Foreground = (Brush)FindResource("PctBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right
@@ -1081,6 +1083,9 @@ public partial class MainWindow : Window
         _settingsShown = settings;
         if (settings) LoadSettingsUi();
 
+        BeginAnimation(HeightProperty, null);
+        if (SizeToContent != SizeToContent.Height) SizeToContent = SizeToContent.Height;
+
         MainPanel.BeginAnimation(OpacityProperty, null);
         MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
         SettingsPanel.BeginAnimation(OpacityProperty, null);
@@ -1095,117 +1100,140 @@ public partial class MainWindow : Window
         SettingsPanel.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Vertical window chrome around the page content (card margins + bottom padding).</summary>
+    private double PageChrome() =>
+        Card.Margin.Top + Card.Margin.Bottom + Card.Padding.Bottom + Card.BorderThickness.Top + Card.BorderThickness.Bottom;
+
+    /// <summary>
+    /// Horizontal page change: the outgoing page slides out and fades while the incoming page slides
+    /// in on top of it; the window height glides between the two page heights instead of snapping,
+    /// so nothing flashes blank or jumps.
+    /// </summary>
+    private void AnimatePageChange(int gen, bool toSettings, double h0, double targetHeight)
+    {
+        var outgoing = toSettings ? MainPanel : SettingsPanel;
+        var outgoingSlide = toSettings ? MainSlide : SettingsSlide;
+        var incoming = toSettings ? SettingsPanel : MainPanel;
+        var incomingSlide = toSettings ? SettingsSlide : MainSlide;
+        double outX = toSettings ? -20 : 20;
+        double inX = toSettings ? 26 : -20;
+
+        // outgoing: fade + slide away, then collapse
+        var outSlideAnim = new DoubleAnimation(outX, TimeSpan.FromMilliseconds(170))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        var outFade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        outFade.Completed += (_, _) =>
+        {
+            if (gen != _pageGen) return;
+            outgoing.BeginAnimation(OpacityProperty, null);
+            outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            outgoing.Opacity = 1;
+            outgoingSlide.X = 0;
+            outgoing.Visibility = Visibility.Collapsed;
+        };
+        outgoing.BeginAnimation(OpacityProperty, outFade);
+        outgoingSlide.BeginAnimation(TranslateTransform.XProperty, outSlideAnim);
+
+        // incoming: rises in on top of the fading page
+        incoming.Opacity = 0;
+        incomingSlide.X = inX;
+        var inFade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(220))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(30),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var inSlide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(260))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(20),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        inSlide.Completed += (_, _) =>
+        {
+            if (gen != _pageGen) return;
+            incoming.BeginAnimation(OpacityProperty, null);
+            incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            incoming.Opacity = 1;
+            incomingSlide.X = 0;
+        };
+        incoming.BeginAnimation(OpacityProperty, inFade);
+        incomingSlide.BeginAnimation(TranslateTransform.XProperty, inSlide);
+
+        // window height: animate in manual mode (bottom edge stays on the taskbar), then hand back to auto
+        var heightAnim = new DoubleAnimation(h0, targetHeight, PageHeightDuration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        heightAnim.Completed += (_, _) =>
+        {
+            if (gen != _pageGen) return;
+            BeginAnimation(HeightProperty, null);
+            Height = targetHeight;
+            SizeToContent = SizeToContent.Height;
+        };
+        BeginAnimation(HeightProperty, heightAnim);
+    }
+
     private void OpenSettings()
     {
-        if (_settingsShown) return;
+        if (_settingsShown || !IsVisible) return;
         DevicePopup.IsOpen = false;
         _settingsShown = true;
         LoadSettingsUi();
         int gen = ++_pageGen;
 
-        // main page slides out to the left + fades, then settings slides in from the right
+        double h0 = ActualHeight;
+        double chrome = PageChrome();
+
         MainPanel.BeginAnimation(OpacityProperty, null);
         MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
         MainPanel.Opacity = 1;
         MainSlide.X = 0;
 
-        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(110))
-        {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-        };
-        var slideOut = new DoubleAnimation(-16, TimeSpan.FromMilliseconds(120))
-        {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-        };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (gen != _pageGen) return;
-            MainPanel.BeginAnimation(OpacityProperty, null);
-            MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
-            MainPanel.Opacity = 1;
-            MainSlide.X = 0;
-            MainPanel.Visibility = Visibility.Collapsed;
+        // Measure the incoming page behind the still-visible main page, with a fixed window height.
+        SizeToContent = SizeToContent.Manual;
+        Height = h0;
+        SettingsPanel.BeginAnimation(OpacityProperty, null);
+        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        SettingsPanel.Opacity = 0;
+        SettingsSlide.X = 26;
+        SettingsPanel.Visibility = Visibility.Visible;
+        UpdateLayout();
+        double target = chrome + SettingsPanel.DesiredSize.Height;
 
-            SettingsPanel.Visibility = Visibility.Visible;
-            SettingsPanel.BeginAnimation(OpacityProperty, null);
-            SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
-            SettingsPanel.Opacity = 0;
-            SettingsSlide.X = 22;
-
-            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(240))
-            {
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
-            };
-            fadeIn.Completed += (_, _) =>
-            {
-                if (gen != _pageGen) return;
-                SettingsPanel.BeginAnimation(OpacityProperty, null);
-                SettingsPanel.Opacity = 1;
-            };
-            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(300))
-            {
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
-            };
-            SettingsPanel.BeginAnimation(OpacityProperty, fadeIn);
-            SettingsSlide.BeginAnimation(TranslateTransform.XProperty, slideIn);
-        };
-        MainPanel.BeginAnimation(OpacityProperty, fadeOut);
-        MainSlide.BeginAnimation(TranslateTransform.XProperty, slideOut);
+        AnimatePageChange(gen, toSettings: true, h0, target);
     }
 
     private void CloseSettings()
     {
-        if (!_settingsShown) return;
+        if (!_settingsShown || !IsVisible) return;
         _settingsShown = false;
         int gen = ++_pageGen;
+
+        double h0 = ActualHeight;
+        double chrome = PageChrome();
 
         SettingsPanel.BeginAnimation(OpacityProperty, null);
         SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
         SettingsPanel.Opacity = 1;
         SettingsSlide.X = 0;
 
-        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100))
-        {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-        };
-        var slideOut = new DoubleAnimation(16, TimeSpan.FromMilliseconds(110))
-        {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-        };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (gen != _pageGen) return;
-            SettingsPanel.BeginAnimation(OpacityProperty, null);
-            SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
-            SettingsPanel.Opacity = 0;
-            SettingsSlide.X = 0;
-            SettingsPanel.Visibility = Visibility.Collapsed;
+        // Bring the main page back (transparent) so its desired height can be measured without a jump.
+        SizeToContent = SizeToContent.Manual;
+        Height = h0;
+        MainPanel.BeginAnimation(OpacityProperty, null);
+        MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        MainPanel.Opacity = 0;
+        MainSlide.X = -20;
+        MainPanel.Visibility = Visibility.Visible;
+        UpdateLayout();
+        double target = chrome + MainPanel.DesiredSize.Height;
 
-            MainPanel.Visibility = Visibility.Visible;
-            MainPanel.BeginAnimation(OpacityProperty, null);
-            MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
-            MainPanel.Opacity = 0;
-            MainSlide.X = -18;
-
-            var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(230))
-            {
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
-            };
-            fadeIn.Completed += (_, _) =>
-            {
-                if (gen != _pageGen) return;
-                MainPanel.BeginAnimation(OpacityProperty, null);
-                MainPanel.Opacity = 1;
-            };
-            var slideIn = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
-            {
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
-            };
-            MainPanel.BeginAnimation(OpacityProperty, fadeIn);
-            MainSlide.BeginAnimation(TranslateTransform.XProperty, slideIn);
-        };
-        SettingsPanel.BeginAnimation(OpacityProperty, fadeOut);
-        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, slideOut);
+        AnimatePageChange(gen, toSettings: false, h0, target);
     }
 
     private void LoadSettingsUi()

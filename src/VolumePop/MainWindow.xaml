@@ -54,7 +54,7 @@
             <Slider x:Name="SpkSlider" Grid.Column="1" Style="{StaticResource FlyoutSliderStyle}" Margin="14,0,14,0"
                     Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" Value="51"
                     ValueChanged="SpkSlider_ValueChanged"/>
-            <TextBlock x:Name="SpkPct" Grid.Column="2" Text="51%" FontSize="13.5" Foreground="{DynamicResource PctBrush}"
+            <TextBlock x:Name="SpkPct" Grid.Column="2" Text="51%" FontSize="12.5" Foreground="{DynamicResource PctBrush}"
                        VerticalAlignment="Center" HorizontalAlignment="Right"/>
           </Grid>
 
@@ -73,7 +73,7 @@
             <Slider x:Name="MicSlider" Grid.Column="1" Style="{StaticResource FlyoutSliderStyle}" Margin="14,0,14,0"
                     Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" Value="100"
                     ValueChanged="MicSlider_ValueChanged"/>
-            <TextBlock x:Name="MicPct" Grid.Column="2" Text="100%" FontSize="13.5" Foreground="{DynamicResource PctBrush}"
+            <TextBlock x:Name="MicPct" Grid.Column="2" Text="100%" FontSize="12.5" Foreground="{DynamicResource PctBrush}"
                        VerticalAlignment="Center" HorizontalAlignment="Right"/>
           </Grid>
 

@@ -11,7 +11,7 @@ public static class ThemeManager
         ("CardBrush",        "#F3F3F3", "#2B2B2E"),
         ("InkBrush",         "#191919", "#FFFFFF"),
         ("TrackBrush",       "#868686", "#8A8A8E"),
-        ("PctBrush",         "#57575B", "#D2D2D6"),
+        ("PctBrush",         "#111113", "#F5F5F7"),
         ("DividerBrush",     "#E1E1E3", "#3D3D42"),
         ("AccentBrush",      "#1E52C3", "#4C8DFF"),
         ("LiveBrush",        "#14B82C", "#3EDB57"),

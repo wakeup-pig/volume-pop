@@ -16,8 +16,9 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 - **Speaker volume row** and **microphone volume row** with mute buttons and wheel support; volume readings never flash to 0 % on a transient COM failure.
 - **Bottom device bar**: microphone switch (left) and speaker switch (right); menus open upward and mark the active device with a green dot.
 - **Per-output-device memory**: application volumes / mute states are remembered separately for each output device and re-applied when you switch.
-- **Settings** (gear): auto start with Windows, hide the "System sounds" row, hide the "Wallpaper" (Wallpaper Engine) row, version / check update, reset to defaults. Switches use a soft sliding animation.
-- **Tray**: left click opens the panel when hidden and closes it when open, middle click mutes / unmutes the speaker, right click menu has only *设置* and *退出*.
+- **Settings** (gear): auto start with Windows, hide the "System sounds" row, hide the "Wallpaper" (Wallpaper Engine) row — all three are ON by default; version / check update, reset to defaults. Switches use a soft sliding animation. Changing pages cross-fades the two pages while the window height glides instead of snapping.
+- **Tray**: left click opens the panel when hidden and closes it when open, middle click mutes / unmutes the speaker, right click opens a Windows 11 style rounded menu (themed, soft shadow, hover highlight) with only *设置* and *退出*.
+- **Desktop & Start-menu shortcuts**: the first launch creates `VolumePop.lnk` on the desktop and in the Start-menu programs folder, pointing at the running exe with its embedded app icon; if the exe is moved to a new location the shortcuts are refreshed on the next start.
 - Single instance, settings stored in `%AppData%\VolumePop\settings.json`.
 
 ## Download

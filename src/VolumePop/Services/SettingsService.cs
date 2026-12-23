@@ -12,10 +12,19 @@ public class AppVolumeSetting
 
 public class AppSettings
 {
+    /// <summary>2 = defaults changed to "hide system sounds + hide wallpaper + auto start" all on.</summary>
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public const int CurrentSchemaVersion = 2;
+
     public bool AutoStart { get; set; } = true;
-    public bool HideSystemSounds { get; set; }
+    public bool HideSystemSounds { get; set; } = true;
     /// <summary>Hide Wallpaper Engine (wallpaper32.exe) rows; it rarely plays audio.</summary>
     public bool HideWallpaper { get; set; } = true;
+
+    /// <summary>Desktop / Start-menu shortcuts were created for <see cref="ShortcutExe"/>.</summary>
+    public bool ShortcutsCreated { get; set; }
+    public string? ShortcutExe { get; set; }
+
     public Dictionary<string, Dictionary<string, AppVolumeSetting>> DeviceAppVolumes { get; set; } = new();
 }
 
@@ -59,6 +68,23 @@ public class SettingsService
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.TryGetProperty("ShowSystemSounds", out var show) && show.ValueKind is JsonValueKind.True or JsonValueKind.False)
                         Current.HideSystemSounds = !show.GetBoolean();
+                }
+                // Schema v2: the three switches default to ON (hide system sounds, hide Wallpaper, auto start).
+                // Read the version from the raw JSON: a missing field means a legacy file (the CLR
+                // initializer always sits at the current version).
+                int fileSchema = 0;
+                using (var doc = JsonDocument.Parse(json))
+                {
+                    if (doc.RootElement.TryGetProperty("SchemaVersion", out var sv) && sv.TryGetInt32(out var ver))
+                        fileSchema = ver;
+                }
+                if (fileSchema < AppSettings.CurrentSchemaVersion)
+                {
+                    Current.SchemaVersion = AppSettings.CurrentSchemaVersion;
+                    Current.AutoStart = true;
+                    Current.HideSystemSounds = true;
+                    Current.HideWallpaper = true;
+                    Save();
                 }
             }
         }
@@ -112,11 +138,12 @@ public class SettingsService
             using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
                 @"Software\Microsoft\Windows\CurrentVersion\Run", true);
             if (key == null) return;
+            // Dev runs hosted by dotnet.exe must never register a bare "dotnet.exe" startup entry.
+            var exe = ShortcutService.StandaloneExe();
+            if (exe == null) return;
             if (Current.AutoStart)
             {
-                var exe = Environment.ProcessPath;
-                if (!string.IsNullOrEmpty(exe))
-                    key.SetValue("VolumePop", $"\"{exe}\"");
+                key.SetValue("VolumePop", $"\"{exe}\"");
             }
             else
             {
