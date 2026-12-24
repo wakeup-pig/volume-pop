@@ -54,8 +54,8 @@
                   Background="{DynamicResource OsdFillBrush}"/>
         </Grid>
 
-        <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="18"
-                   FontSize="12"
+        <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="16"
+                   FontSize="10" Margin="0,-1,0,0"
                    Foreground="{DynamicResource OsdInkBrush}"
                    TextAlignment="Right" VerticalAlignment="Center"/>
       </Grid>

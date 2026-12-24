@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using VolumePop.Services;
@@ -10,7 +12,6 @@ public partial class App : Application
 {
     private Mutex? _mutex;
     private TrayIconHost? _tray;
-    private TrayGlyphOverlay? _overlay;
     private MainWindow? _window;
 
     // Tray speaker icon state: keyboard / system volume changes arrive through OnVolumeNotification,
@@ -111,11 +112,12 @@ public partial class App : Application
 
     private void CreateTray()
     {
-        _overlay = new TrayGlyphOverlay();
         _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
         _tray.LeftClick += () => _window?.ToggleFromTray();
         _tray.RightClick += ShowTrayMenu;
         _tray.ThemeChanged += QueueThemeRefresh;
+        _tray.OutsideClick += () => _window?.CloseFromOutsideClick();
+        _tray.IsInsidePanel = IsInsideFlyout;
         _tray.MiddleClick += () => _window?.HandleTrayMiddleClick();
         _tray.Wheel += delta => _window?.AdjustTrayWheel(delta);
     }
@@ -265,9 +267,6 @@ public partial class App : Application
                     _trayLightTaskbar = lightTaskbar;
                     _trayLevel = level;
                     _tray?.SetIcon(icon);
-                    // Show the exact same glyph immediately over Explorer's stale tray icon.
-                    var rect = _tray?.IconRectDip();
-                    if (rect.HasValue) _overlay?.Flash(rect.Value, icon);
                 }
             }
             // Native Win11 tray tooltip wording: "扬声器 (K02BS): 64%".
@@ -353,12 +352,31 @@ public partial class App : Application
         catch { _themeQueued = 0; }
     }
 
+    private bool IsInsideFlyout(int x, int y)
+    {
+        var w = _window;
+        if (w == null || !w.IsVisible) return false;
+        try
+        {
+            var h = new WindowInteropHelper(w).Handle;
+            if (GetWindowRect(h, out var r))
+                return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        }
+        catch { }
+        return false;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int left, top, right, bottom; }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
     protected override void OnExit(ExitEventArgs e)
     {
         try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
         try { Audio.DefaultDeviceChanged -= OnDefaultDeviceChanged; } catch { }
         UnhookDefaultOutput();
-        try { _overlay?.HideNow(); } catch { }
         try { _tray?.Dispose(); } catch { }
         try { _mutex?.ReleaseMutex(); } catch { }
         _mutex?.Dispose();

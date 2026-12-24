@@ -24,6 +24,8 @@ public partial class VolumeOsdWindow : Window
     public VolumeOsdWindow()
     {
         InitializeComponent();
+        // Create the HWND up front: the first wheel notch must not pay window-creation cost.
+        try { new WindowInteropHelper(this).EnsureHandle(); } catch { }
         _hideTimer = new DispatcherTimer { Interval = VisibleTime };
         _hideTimer.Tick += (_, _) => BeginHide();
         SourceInitialized += (_, _) =>
@@ -71,7 +73,7 @@ public partial class VolumeOsdWindow : Window
             // Open off-screen enough that the final height can be measured first.
             Opacity = 0;
             Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
-            Slide.Y = 0;
+            Slide.Y = 22;
             Top = SystemParameters.WorkArea.Bottom - 80;
             Show();
             UpdateLayout();

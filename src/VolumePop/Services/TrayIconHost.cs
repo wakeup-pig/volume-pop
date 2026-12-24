@@ -54,6 +54,12 @@ public sealed class TrayIconHost : IDisposable
     /// </summary>
     public event Action? ThemeChanged;
 
+    /// <summary>Raised on a real mouse click outside the tray icon and the flyout (immediate dismissal).</summary>
+    public event Action? OutsideClick;
+
+    /// <summary>Set by App so the global mouse hook knows the flyout's screen rectangle (physical px).</summary>
+    public Func<int, int, bool>? IsInsidePanel;
+
     private readonly HwndSource _source;
     private readonly IntPtr _hwnd;
     private readonly uint _taskbarCreated;
@@ -233,6 +239,23 @@ public sealed class TrayIconHost : IDisposable
 
     private IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        // A real click outside the icon and flyout must dismiss immediately; Deactivated alone is
+        // deliberately deferred to survive the focus steal that precedes a theme-colour change.
+        if (nCode >= 0 && !_disposed && (wParam == (IntPtr)0x0201 /* WM_LBUTTONDOWN */
+                                      || wParam == (IntPtr)0x0204 /* WM_RBUTTONDOWN */))
+        {
+            try
+            {
+                var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                if (!IsOverIcon(info.pt) && IsInsidePanel?.Invoke(info.pt.X, info.pt.Y) != true)
+                {
+                    var handler = OutsideClick;
+                    if (handler != null)
+                        _dispatcher.BeginInvoke(new Action(() => { if (!_disposed) handler(); }));
+                }
+            }
+            catch { }
+        }
         if (nCode >= 0 && !_disposed && wParam == (IntPtr)WM_MOUSEWHEEL)
         {
             try
@@ -271,27 +294,6 @@ public sealed class TrayIconHost : IDisposable
             };
             if (NativeMethods.Shell_NotifyIconGetRect(ref id, out var r) != 0) return null;
             return (r.left + r.right) / 2.0;
-        }
-        catch { return null; }
-    }
-
-    /// <summary>Tray icon rectangle in WPF device-independent pixels, for the instant glyph overlay.</summary>
-    public Rect? IconRectDip()
-    {
-        if (_disposed) return null;
-        try
-        {
-            var id = new NativeMethods.NOTIFYICONIDENTIFIER
-            {
-                cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
-                hWnd = _hwnd,
-                uID = TrayId
-            };
-            if (NativeMethods.Shell_NotifyIconGetRect(ref id, out var r) != 0) return null;
-            double scale = NativeMethods.GetDpiForWindow(_hwnd) / 96.0;
-            if (scale <= 0) scale = 1;
-            return new Rect(r.left / scale, r.top / scale,
-                            (r.right - r.left) / scale, (r.bottom - r.top) / scale);
         }
         catch { return null; }
     }
@@ -389,9 +391,6 @@ public sealed class TrayIconHost : IDisposable
 
         [DllImport("shell32.dll")]
         public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT iconLocation);
-
-        [DllImport("user32.dll")]
-        public static extern uint GetDpiForWindow(IntPtr hwnd);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern uint RegisterWindowMessageW(string lpString);

@@ -457,6 +457,12 @@ public partial class MainWindow : Window
         ShowNearTray();
     }
 
+    /// <summary>Immediate dismissal for a real click outside the flyout and tray icon.</summary>
+    public void CloseFromOutsideClick()
+    {
+        if (IsVisible && !_closing) HidePanel();
+    }
+
     /// <summary>
     /// Called by the endpoint notification callback the moment the default output volume / mute
     /// changes from anywhere (system slider, media keys, other mixers), so the open flyout follows
@@ -494,7 +500,6 @@ public partial class MainWindow : Window
         // While the big panel is open the OSD stays hidden (the panel itself shows the value).
         if (IsVisible) return;
         if (!_settings.Current.ShowVolumeOsd) return;
-        ThemeManager.Apply();
         _osd.ShowVolume(volume, muted, TrayCenterX?.Invoke());
     }
 

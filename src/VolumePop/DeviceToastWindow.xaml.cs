@@ -24,6 +24,7 @@ public partial class DeviceToastWindow : Window
     public DeviceToastWindow()
     {
         InitializeComponent();
+        try { new WindowInteropHelper(this).EnsureHandle(); } catch { }
         _hideTimer = new DispatcherTimer { Interval = VisibleTime };
         _hideTimer.Tick += (_, _) => BeginHide();
         SourceInitialized += (_, _) =>
@@ -57,7 +58,7 @@ public partial class DeviceToastWindow : Window
         {
             Opacity = 0;
             Slide.BeginAnimation(TranslateTransform.YProperty, null);
-            Slide.Y = 0;
+            Slide.Y = 22;
             Left = Math.Round(left);
             Top = wa.Bottom - 120;
             Show();
