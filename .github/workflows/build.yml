@@ -62,7 +62,7 @@ jobs:
           name: VolumePop ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
-          append_body: true
+          append_body: false
           body: |
             ## 下载哪个？
 
