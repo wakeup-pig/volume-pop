@@ -21,7 +21,9 @@ public partial class App : Application
     private bool _trayLightTaskbar;
     private int _trayLevel = -1;
     private int _themeQueued;
+    private long _ignoreVolumeNotifyUntil;
     private string _trayTip = string.Empty; // desired tooltip; hidden while a popup (panel / OSD) covers the tray
+    private string? _tipDeviceName;
 
     public SettingsService Settings { get; private set; } = null!;
     public AudioService Audio { get; private set; } = null!;
@@ -75,6 +77,7 @@ public partial class App : Application
             {
                 Settings.ApplyAutoStart();
                 if (ShortcutService.Ensure(Settings.Current)) Settings.Save();
+                ShortcutService.NotifyIconRefresh();
                 SyncTrayFromDevice();
                 _window?.WarmUp();
             }
@@ -151,7 +154,14 @@ public partial class App : Application
     private void OnOutputVolumeRead(MMDevice? device, bool? muted, double? volume)
     {
         HookDefaultOutput(device);
-        if (muted.HasValue && volume.HasValue) SetTrayVolume(muted.Value, volume.Value);
+        if (muted.HasValue && volume.HasValue)
+        {
+            // Synchronous result of a deliberate user action (middle-click mute, wheel, slider,
+            // device switch): shield it briefly from stale COM notifications carrying the old mute
+            // state, so the tray glyph flips on the very same click with zero delay.
+            _ignoreVolumeNotifyUntil = Environment.TickCount64 + 300;
+            SetTrayVolume(muted.Value, volume.Value);
+        }
     }
 
     private void OnDefaultDeviceChanged(DataFlow flow)
@@ -160,7 +170,7 @@ public partial class App : Application
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (flow == DataFlow.Render) SyncTrayFromDevice();
+                if (flow == DataFlow.Render) { _tipDeviceName = null; SyncTrayFromDevice(); }
                 else _window?.RefreshNow();
                 _window?.OnDefaultDeviceChanged(flow == DataFlow.Render, flow == DataFlow.Capture);
             }));
@@ -174,6 +184,8 @@ public partial class App : Application
 
     private void Volume_OnVolumeNotification(AudioVolumeNotificationData data)
     {
+        // A late notification from before our own mute action must not revert the tray glyph.
+        if (Environment.TickCount64 < _ignoreVolumeNotifyUntil && data.Muted != _trayMuted) return;
         // Coalesce bursts (dragging a system slider / holding a volume key): one UI update per frame.
         _pendingMuted = data.Muted;
         _pendingVolume = Math.Clamp(data.MasterVolume * 100.0, 0.0, 100.0);
@@ -234,9 +246,9 @@ public partial class App : Application
         {
             int level = muted ? 0 : volumePercent >= 67 ? 3 : volumePercent >= 34 ? 2 : volumePercent > 0.5 ? 1 : 0;
             int pct = (int)Math.Round(Math.Clamp(volumePercent, 0, 100));
-            string tip = muted ? "VolumePop · 已静音" : $"VolumePop · 音量 {pct}%";
 
-            // Fast path for the 1 s refresh: same visual state, no icon swap.
+            // Swap the tray glyph FIRST — no COM / registry reads on this path, so a middle-click
+            // mute shows the crossed speaker on the very same frame.
             bool sameIcon = _hasTrayVolume && muted == _trayMuted && level == _trayLevel;
             _trayPercent = volumePercent;
             if (!sameIcon)
@@ -253,6 +265,7 @@ public partial class App : Application
                     _tray?.SetIcon(icon);
                 }
             }
+            string tip = muted ? $"输出：{OutputTipName()} · 已静音" : $"输出：{OutputTipName()} · {pct}%";
             if (tip != _trayTip)
             {
                 _trayTip = tip;
@@ -260,6 +273,22 @@ public partial class App : Application
             }
         }
         catch { }
+    }
+
+    /// <summary>Short default-output name for the tray tooltip, mirroring the native speaker readout.</summary>
+    private string OutputTipName()
+    {
+        if (_tipDeviceName != null) return _tipDeviceName;
+        try
+        {
+            string? name = Audio.DefaultOutput()?.FriendlyName;
+            if (string.IsNullOrWhiteSpace(name)) return "扬声器";
+            int open = name.IndexOf('('), close = name.LastIndexOf(')');
+            if (open > 0 && close > open) name = name[(open + 1)..close];
+            _tipDeviceName = name.Trim();
+            return _tipDeviceName;
+        }
+        catch { return "扬声器"; }
     }
 
     /// <summary>
@@ -293,6 +322,8 @@ public partial class App : Application
     private void QueueThemeRefresh()
     {
         if (Interlocked.Exchange(ref _themeQueued, 1) == 1) return;
+        // Windows can momentarily steal focus while applying an accent colour; keep an open flyout.
+        _window?.SuppressDeactivate(900);
         try
         {
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>

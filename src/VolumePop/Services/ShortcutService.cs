@@ -60,6 +60,28 @@ public static class ShortcutService
         return true;
     }
 
+    /// <summary>
+    /// Asks Explorer to re-read the embedded app icon for the existing shortcuts after the exe was
+    /// replaced by a newer build. The .lnk files themselves are NOT touched — byte-for-byte intact,
+    /// including pinned Start entries — only the stale Shell icon cache is invalidated.
+    /// </summary>
+    public static void NotifyIconRefresh()
+    {
+        try
+        {
+            var exe = StandaloneExe();
+            if (exe == null) return;
+            SHChangeNotify(0x00002000 /* SHCNE_UPDATEITEM */, 0x0005 /* SHCNF_PATHW */, exe, IntPtr.Zero);
+            foreach (var lnk in new[] { DesktopShortcutPath, StartMenuShortcutPath })
+                if (File.Exists(lnk))
+                    SHChangeNotify(0x00002000, 0x0005, lnk, IntPtr.Zero);
+        }
+        catch { }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(int wEventId, uint uFlags, string dwItem1, IntPtr dwItem2);
+
     private static bool Create(string lnkPath, string exe)
     {
         try

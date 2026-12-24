@@ -85,6 +85,11 @@ public partial class MainWindow : Window
 
     private bool _settingsShown;
     private int _pageGen;
+    private long _suppressDeactivateUntil;
+
+    /// <summary>Ignores transient focus loss while Windows is broadcasting a theme / accent change.</summary>
+    public void SuppressDeactivate(int ms) =>
+        _suppressDeactivateUntil = Math.Max(_suppressDeactivateUntil, Environment.TickCount64 + ms);
 
     /* Per-second polling must not touch WPF properties with unchanged values: the flyout is a
        layered (transparent) window rendered in software, so every needless invalidation costs CPU. */
@@ -163,6 +168,7 @@ public partial class MainWindow : Window
 
         Deactivated += (_, _) =>
         {
+            if (Environment.TickCount64 < _suppressDeactivateUntil) return;
             if (_hotkeyCapture != 0)
             {
                 _hotkeyCapture = 0;
@@ -690,9 +696,12 @@ public partial class MainWindow : Window
 
     private void Reposition()
     {
+        // The native Win11 flyout sits 12 px above the taskbar. Our card has a 24 px bottom margin
+        // for its shadow, so the layered window extends 12 px into the (transparent, click-through)
+        // taskbar strip — leaving exactly 12 px between card and taskbar.
         var wa = SystemParameters.WorkArea;
         Left = wa.Right - Width;
-        Top = wa.Bottom - Height;
+        Top = wa.Bottom - Height + 12;
     }
 
     /* ================= refresh loop ================= */
@@ -950,8 +959,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Animates the card stage between its current height and the height the main page now needs
-    /// (rows appear / disappear after an app starts or exits). The window itself is only grown
-    /// (transparent area) before the animation, never resized per frame.
+    /// (rows appear / disappear after an app starts or exits). The layered window stays fixed.
     /// </summary>
     private void GlideToContentHeight()
     {
@@ -960,7 +968,6 @@ public partial class MainWindow : Window
         double from = Stage.ActualHeight;
         if (Math.Abs(to - from) < 0.6) return;
         int gen = ++_sizeGen;
-        EnsureWindowForStage(Math.Max(from, to));
         Stage.BeginAnimation(HeightProperty, null);
         Stage.Height = from;
         var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(230))
@@ -972,7 +979,6 @@ public partial class MainWindow : Window
             if (gen != _sizeGen) return;
             Stage.BeginAnimation(HeightProperty, null);
             Stage.Height = to;
-            SettleWindowHeight();
         };
         Stage.BeginAnimation(HeightProperty, anim);
     }
@@ -1135,22 +1141,22 @@ public partial class MainWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Height = 12,
+            Height = 26,
             Width = 0,
             Visibility = Visibility.Collapsed
         };
         var glow = new Border
         {
-            Height = 11,
-            CornerRadius = new CornerRadius(5.5),
+            Height = 10,
+            CornerRadius = new CornerRadius(5),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center
         };
         glow.SetResourceReference(Border.BackgroundProperty, "LivePeakGlowBrush");
         var core = new Border
         {
-            Height = 5,
-            CornerRadius = new CornerRadius(2.5),
+            Height = 4,
+            CornerRadius = new CornerRadius(2),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1172,7 +1178,7 @@ public partial class MainWindow : Window
         };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
 
         // ---- icon + mute badge ----
         var iconBtn = new Button
@@ -1276,7 +1282,7 @@ public partial class MainWindow : Window
             Maximum = 100,
             SmallChange = 1,
             LargeChange = WheelStep,
-            Margin = new Thickness(14, 0, 14, 0),
+            Margin = new Thickness(14, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(slider, 1);
@@ -1287,8 +1293,8 @@ public partial class MainWindow : Window
         // head / dot — the tip simply fades into the halo.
         var peakLayer = new Grid
         {
-            Margin = new Thickness(14, 0, 14, 0),
-            Height = 12,
+            Margin = new Thickness(14, 0, 6, 0),
+            Height = 26,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false
         };
@@ -1304,7 +1310,8 @@ public partial class MainWindow : Window
         {
             FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, 2, 0)
         };
         pct.SetResourceReference(TextBlock.ForegroundProperty, "PctBrush");
         Grid.SetColumn(pct, 2);
@@ -1807,7 +1814,6 @@ public partial class MainWindow : Window
         double target = settings ? SettingsTotalHeight() : MainPageTotalHeight();
         if (!settings) _mainHeight = target;
         Stage.Height = target;
-        EnsureWindowForStage(target);
 
         MainPanel.BeginAnimation(OpacityProperty, null);
         MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
@@ -1863,38 +1869,10 @@ public partial class MainWindow : Window
     private double MainPageTotalHeight() => PageChrome() + PageHeight(MainPanel);
 
     /// <summary>
-    /// The window always stays tall enough for the settings page (and for the page being animated
-    /// to). Growing the layered window happens BEFORE an animation starts, never per frame; the
-    /// extra area above the card is fully transparent (click-through).
-    /// </summary>
-    private void EnsureWindowForStage(double stageHeight)
-    {
-        double want = Math.Ceiling(Math.Max(stageHeight, SettingsTotalHeight()));
-        if (want > Height + 0.5)
-        {
-            Height = want;
-            Reposition();
-        }
-    }
-
-    /// <summary>After a transition has settled, trim transparent space above the card.</summary>
-    private void SettleWindowHeight()
-    {
-        double stage = Stage.Height;
-        if (double.IsNaN(stage)) stage = Stage.ActualHeight;
-        double want = Math.Ceiling(Math.Max(stage, SettingsTotalHeight()));
-        if (Math.Abs(Height - want) > 0.5)
-        {
-            Height = want;
-            Reposition();
-        }
-    }
-
-    /// <summary>
-    /// Page change: the card stage (a child inside a fixed-size layered window) glides between the
-    /// two heights while the old page fades out first and the new one slides/fades in a beat later
-    /// (Fluent-style fade-through). No per-frame window resizing, no full-size sliding panels, no
-    /// empty frame: the card background stays opaque the whole time.
+    /// Cross-fade between pages using only compositor properties (Opacity + TranslateTransform)
+    /// plus a single Stage.Height animation. The layered window itself is a fixed 408×480 surface
+    /// that never resizes or moves during the transition — no window flicker, no content gap, no
+    /// per-frame window resizing.
     /// </summary>
     private void AnimatePageChange(int gen, bool toSettings, double targetHeight)
     {
@@ -1911,6 +1889,8 @@ public partial class MainWindow : Window
         Panel.SetZIndex(outgoing, 1);
 
         double from = Stage.ActualHeight > 0 ? Stage.ActualHeight : Stage.Height;
+        double inX = toSettings ? 14 : -14;
+        double outX = toSettings ? -8 : 8;
 
         outgoing.BeginAnimation(OpacityProperty, null);
         outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
@@ -1918,63 +1898,34 @@ public partial class MainWindow : Window
         outgoing.Opacity = 1;
         outgoingSlide.X = 0;
 
-        double inX = toSettings ? 22 : -22;
-        double outX = toSettings ? -14 : 14;
         incoming.BeginAnimation(OpacityProperty, null);
         incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
         incoming.Visibility = Visibility.Visible;
         incoming.Opacity = 0;
         incomingSlide.X = inX;
 
-        // outgoing: quick soft fade with a tiny drift in the travel direction
-        var outFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(115))
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        outgoing.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-        };
-        var outSlide = new DoubleAnimation(0, outX, TimeSpan.FromMilliseconds(200))
+        });
+        outgoingSlide.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(0, outX, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+        incoming.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(190))
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        outFade.Completed += (_, _) =>
-        {
-            if (gen != _pageGen) return;
-            outgoing.BeginAnimation(OpacityProperty, null);
-            outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
-            outgoing.Visibility = Visibility.Collapsed;
-            outgoing.Opacity = 1;
-            outgoingSlide.X = 0;
-        };
-        outgoing.BeginAnimation(OpacityProperty, outFade);
-        outgoingSlide.BeginAnimation(TranslateTransform.XProperty, outSlide);
+            BeginTime = TimeSpan.FromMilliseconds(25),
+            EasingFunction = ease
+        });
+        incomingSlide.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(inX, 0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
 
-        // incoming: delayed fade + short slide inside the clipping card
-        int inMs = toSettings ? 300 : 280;
-        var inFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(230))
-        {
-            BeginTime = TimeSpan.FromMilliseconds(55),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var inSlide = new DoubleAnimation(inX, 0, TimeSpan.FromMilliseconds(inMs))
-        {
-            BeginTime = TimeSpan.FromMilliseconds(35),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        incoming.BeginAnimation(OpacityProperty, inFade);
-        incomingSlide.BeginAnimation(TranslateTransform.XProperty, inSlide);
-
-        // Stage height glide: grow the window first if the target needs more room, then animate only
-        // the inner stage (layout of a handful of elements, no layered-window resize per frame).
-        EnsureWindowForStage(Math.Max(from, targetHeight));
         Stage.BeginAnimation(HeightProperty, null);
         Stage.Height = from;
-        double dur = toSettings ? 300 : 290;
-        var heightAnim = new DoubleAnimation(from, targetHeight, TimeSpan.FromMilliseconds(dur))
+        bool finished = false;
+        var heightAnim = new DoubleAnimation(from, targetHeight, TimeSpan.FromMilliseconds(220))
         {
-            // front-loaded glide: the card reaches close to its new height early (no long
-            // clipped bottom edge on the incoming page), then settles softly.
             EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut }
         };
-        bool finished = false;
         void Finish()
         {
             if (finished || gen != _pageGen) return;
@@ -1988,29 +1939,20 @@ public partial class MainWindow : Window
             incomingSlide.X = 0;
             incoming.Visibility = Visibility.Visible;
             Panel.SetZIndex(incoming, 1);
-            Panel.SetZIndex(outgoing, 0);
 
             outgoing.BeginAnimation(OpacityProperty, null);
             outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
             outgoing.Opacity = 1;
             outgoingSlide.X = 0;
             outgoing.Visibility = Visibility.Collapsed;
+            Panel.SetZIndex(outgoing, 0);
 
             _pageSwitching = false;
-            SettleWindowHeight();
-
-            if (toSettings)
-            {
-                StopPeakLoop();
-            }
+            if (toSettings) StopPeakLoop();
             else
             {
                 StartPeakLoop();
-                if (_mainHeight <= 0)
-                {
-                    _mainHeight = MainPageTotalHeight();
-                    if (Math.Abs(Stage.Height - _mainHeight) > 0.6) GlideToContentHeight();
-                }
+                if (_mainHeight <= 0) _mainHeight = MainPageTotalHeight();
             }
         }
         heightAnim.Completed += (_, _) => Finish();
@@ -2028,9 +1970,7 @@ public partial class MainWindow : Window
         LoadSettingsUi();
         int gen = ++_pageGen;
         _sizeGen++;
-        double target = SettingsTotalHeight();
-        EnsureWindowForStage(target);
-        AnimatePageChange(gen, toSettings: true, target);
+        AnimatePageChange(gen, toSettings: true, SettingsTotalHeight());
     }
 
     private void CloseSettings()
@@ -2044,7 +1984,6 @@ public partial class MainWindow : Window
         _sizeGen++;
         double target = _mainHeight > 0 ? _mainHeight : MainPageTotalHeight();
         _mainHeight = target;
-        EnsureWindowForStage(target);
         AnimatePageChange(gen, toSettings: false, target);
     }
 

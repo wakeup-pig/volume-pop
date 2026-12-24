@@ -12,10 +12,10 @@ public static class ThemeManager
 {
     private static readonly (string Key, string Light, string Dark)[] Palette =
     {
-        ("CardBrush",        "#F3F3F3", "#282828"),
-        ("InkBrush",         "#191919", "#FFFFFF"),
-        ("TrackBrush",       "#A6A6A8", "#9A9A9C"),
-        ("PctBrush",         "#111113", "#FFFFFF"),
+        ("CardBrush",        "#F9F9F9", "#282828"),
+        ("InkBrush",         "#1A1A1A", "#FFFFFF"),
+        ("TrackBrush",       "#8A8A8A", "#9A9A9C"),
+        ("PctBrush",         "#1A1A1A", "#FFFFFF"),
         ("DividerBrush",     "#E1E1E3", "#3A3A3A"),
         ("LiveBrush",        "#14B82C", "#3EDB57"),
         ("SlotBrush",        "#E7E7EA", "#353535"),
@@ -85,7 +85,7 @@ public static class ThemeManager
     /// the base accent (used in light mode), index 1 the light variant native controls use in dark
     /// mode (e.g. #0078D4 -> #4CC2FF). Falls back to the DWM AccentColor value and a computed tint.
     /// </summary>
-    private static (Color Base, Color Light) ReadAccent()
+    private static (Color Base, Color Light, Color Dark1) ReadAccent()
     {
         try
         {
@@ -95,7 +95,9 @@ public static class ThemeManager
             {
                 var b = Color.FromRgb(pal[3 * 4], pal[3 * 4 + 1], pal[3 * 4 + 2]);
                 var l = Color.FromRgb(pal[1 * 4], pal[1 * 4 + 1], pal[1 * 4 + 2]);
-                if (b.R + b.G + b.B > 24 && l.R + l.G + l.B > 24) return (b, l);
+                var d = Color.FromRgb(pal[4 * 4], pal[4 * 4 + 1], pal[4 * 4 + 2]);
+                if (b.R + b.G + b.B > 24 && l.R + l.G + l.B > 24 && d.R + d.G + d.B > 24)
+                    return (b, l, d);
             }
         }
         catch { }
@@ -109,13 +111,13 @@ public static class ThemeManager
                 if (r + g + bl > 24)
                 {
                     var b = Color.FromRgb((byte)r, (byte)g, (byte)bl);
-                    return (b, Mix(b, Colors.White, 0.45));
+                    return (b, Mix(b, Colors.White, 0.45), Mix(b, Colors.Black, 0.16));
                 }
             }
         }
         catch { }
         var def = Color.FromRgb(0x00, 0x78, 0xD4);
-        return (def, Color.FromRgb(0x4C, 0xC2, 0xFF));
+        return (def, Color.FromRgb(0x4C, 0xC2, 0xFF), Color.FromRgb(0x00, 0x67, 0xC0));
     }
 
     private static Color Mix(Color a, Color b, double t)
@@ -130,33 +132,43 @@ public static class ThemeManager
     private static double Luminance(Color c) =>
         (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
 
+    private static bool _applied;
+    private static bool _lastDark;
+
+    private static void Set(ResourceDictionary res, string key, Color color)
+    {
+        if (res[key] is SolidColorBrush b && b.Color == color) return;
+        res[key] = new SolidColorBrush(color);
+    }
+
     public static void Apply()
     {
-        IsDark = SystemPrefersDark();
+        bool dark = SystemPrefersDark();
         var res = Application.Current?.Resources;
         if (res == null) return;
 
-        var (baseAccent, lightAccent) = ReadAccent();
-        var accent = IsDark ? lightAccent : baseAccent;
+        var (baseAccent, lightAccent, dark1Accent) = ReadAccent();
+        var accent = dark ? lightAccent : baseAccent;
+        // Windows sends bursts of theme broadcasts; skip redundant palette rebuilds entirely.
+        if (_applied && dark == _lastDark && accent == Accent) return;
+        _applied = true;
+        _lastDark = IsDark = dark;
         Accent = accent;
 
-        foreach (var (key, light, dark) in Palette)
-        {
-            var color = (Color)ColorConverter.ConvertFromString(IsDark ? dark : light);
-            res[key] = new SolidColorBrush(color);
-        }
+        foreach (var (key, light, darkColor) in Palette)
+            Set(res, key, (Color)ColorConverter.ConvertFromString(dark ? darkColor : light));
 
-        // Accent-driven colours: the system accent for controls, its lighter dark-mode variant for
-        // the OSD, and two derived tints for the live activity band + its leading head.
-        res["AccentBrush"] = new SolidColorBrush(accent);
-        res["OsdFillBrush"] = new SolidColorBrush(accent);
-        // Soft accent tint behind selected settings nav cells.
-        res["AccentSoftBrush"] = new SolidColorBrush(Color.FromArgb(IsDark ? (byte)0x2E : (byte)0x1F, accent.R, accent.G, accent.B));
+        // Native Win11 volume flyout uses AccentPalette[4] (e.g. #0067C0) for its slider fill,
+        // while the tray wheel OSD uses the base accent (AccentPalette[3] = #0078D4).
+        Set(res, "AccentBrush", accent);
+        Set(res, "FlyoutFillBrush", IsDark ? lightAccent : dark1Accent);
+        Set(res, "OsdFillBrush", accent);
+        Set(res, "AccentSoftBrush", Color.FromArgb(IsDark ? (byte)0x2E : (byte)0x1F, accent.R, accent.G, accent.B));
         // Live peak band: a luminous translucent core plus a wider, faint halo (no white head).
-        res["LivePeakBrush"] = new SolidColorBrush(Mix(accent, Colors.White, IsDark ? 0.30 : 0.14));
+        Set(res, "LivePeakBrush", Mix(accent, Colors.White, IsDark ? 0.30 : 0.14));
         var glowBase = Mix(accent, Colors.White, IsDark ? 0.16 : 0.05);
-        res["LivePeakGlowBrush"] = new SolidColorBrush(Color.FromArgb(IsDark ? (byte)0x4D : (byte)0x38, glowBase.R, glowBase.G, glowBase.B));
-        res["LivePeakHeadBrush"] = new SolidColorBrush(Mix(accent, Colors.White, IsDark ? 0.80 : 0.84));
-        res["SegmentOnBrush"] = new SolidColorBrush(Luminance(accent) > 0.62 ? Color.FromRgb(0x17, 0x17, 0x17) : Colors.White);
+        Set(res, "LivePeakGlowBrush", Color.FromArgb(IsDark ? (byte)0x4D : (byte)0x38, glowBase.R, glowBase.G, glowBase.B));
+        Set(res, "LivePeakHeadBrush", Mix(accent, Colors.White, IsDark ? 0.80 : 0.84));
+        Set(res, "SegmentOnBrush", Luminance(accent) > 0.62 ? Color.FromRgb(0x17, 0x17, 0x17) : Colors.White);
     }
 }

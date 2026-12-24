@@ -5,7 +5,7 @@
         Title="VolumePop"
         Icon="Assets/VolumePop.ico"
         Width="408"
-        Height="440"
+        Height="480"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -22,7 +22,7 @@
     <!-- Stage is bottom-aligned inside a window that is always tall enough for the tallest page.
          Only Stage.Height animates: the layered window itself is never resized per frame, which
          keeps page transitions perfectly smooth. -->
-    <Grid x:Name="Stage" VerticalAlignment="Bottom" Height="440">
+    <Grid x:Name="Stage" VerticalAlignment="Bottom" Height="480">
     <!-- Shadow + card travel together (CardSlide) so the shadow never sits detached while the
          card slides up / down. The cached 9-slice shadow texture is cheap to redraw while
          Stage.Height animates. -->
@@ -52,16 +52,16 @@
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="26"/>
               <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="44"/>
+              <ColumnDefinition Width="30"/>
             </Grid.ColumnDefinitions>
             <Button x:Name="SpkMuteBtn" Grid.Column="0" Style="{StaticResource IconButtonStyle}" Click="SpkMute_Click" ToolTip="点击静音扬声器 · 滚轮调音量">
               <TextBlock x:Name="SpkGlyph" Text="&#xE767;" FontFamily="{StaticResource GlyphFont}" FontSize="16" Foreground="{DynamicResource InkBrush}"/>
             </Button>
-            <Slider x:Name="SpkSlider" Grid.Column="1" Style="{StaticResource FlyoutSliderStyle}" Margin="14,0,14,0"
+            <Slider x:Name="SpkSlider" Grid.Column="1" Style="{StaticResource FlyoutSliderStyle}" Margin="14,0,6,0"
                     Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" Value="51"
                     ValueChanged="SpkSlider_ValueChanged"/>
             <TextBlock x:Name="SpkPct" Grid.Column="2" Text="51" FontSize="13" Foreground="{DynamicResource PctBrush}"
-                       VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                       VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,2,0"/>
           </Grid>
 
           <Border Height="1" Margin="16,0" Background="{DynamicResource DividerBrush}"/>
@@ -71,16 +71,16 @@
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="26"/>
               <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="44"/>
+              <ColumnDefinition Width="30"/>
             </Grid.ColumnDefinitions>
             <Button x:Name="MicMuteBtn" Grid.Column="0" Style="{StaticResource IconButtonStyle}" Click="MicMute_Click" ToolTip="点击静音麦克风 · 滚轮调音量">
               <TextBlock x:Name="MicGlyph" Text="&#xE720;" FontFamily="{StaticResource GlyphFont}" FontSize="15" Foreground="{DynamicResource InkBrush}"/>
             </Button>
-            <Slider x:Name="MicSlider" Grid.Column="1" Style="{StaticResource FlyoutSliderStyle}" Margin="14,0,14,0"
+            <Slider x:Name="MicSlider" Grid.Column="1" Style="{StaticResource FlyoutSliderStyle}" Margin="14,0,6,0"
                     Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" Value="100"
                     ValueChanged="MicSlider_ValueChanged"/>
             <TextBlock x:Name="MicPct" Grid.Column="2" Text="100" FontSize="13" Foreground="{DynamicResource PctBrush}"
-                       VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                       VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,2,0"/>
           </Grid>
 
           <Border Height="1" Margin="16,0" Background="{DynamicResource DividerBrush}"/>
@@ -166,8 +166,8 @@
             </Button>
           </Grid>
 
-          <!-- horizontal icon nav: 4 equal cells, icon above a short label -->
-          <Grid Height="54" Margin="14,2,12,0">
+          <!-- horizontal icon nav: 4 equal cells spanning the exact width of the settings card -->
+          <Grid Height="42" Margin="14,2,12,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="4"/>
@@ -180,55 +180,55 @@
             <RadioButton x:Name="GeneralNav" Grid.Column="0" Style="{StaticResource SettingsNavStyle}" GroupName="SettingsNav"
                          Tag="0" Checked="SettingsNav_Checked" ToolTip="通用">
               <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="&#xE9E9;" FontFamily="{StaticResource GlyphFont}" FontSize="18" HorizontalAlignment="Center"/>
-                <TextBlock Text="通用" FontSize="11.5" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                <TextBlock Text="&#xE9E9;" FontFamily="{StaticResource GlyphFont}" FontSize="15" HorizontalAlignment="Center"/>
+                <TextBlock Text="通用" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center"/>
               </StackPanel>
             </RadioButton>
             <RadioButton x:Name="TrayNav" Grid.Column="2" Style="{StaticResource SettingsNavStyle}" GroupName="SettingsNav"
                          Tag="1" Checked="SettingsNav_Checked" ToolTip="托盘">
               <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource GlyphFont}" FontSize="18" HorizontalAlignment="Center"/>
-                <TextBlock Text="托盘" FontSize="11.5" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource GlyphFont}" FontSize="15" HorizontalAlignment="Center"/>
+                <TextBlock Text="托盘" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center"/>
               </StackPanel>
             </RadioButton>
             <RadioButton x:Name="NotifyNav" Grid.Column="4" Style="{StaticResource SettingsNavStyle}" GroupName="SettingsNav"
                          Tag="2" Checked="SettingsNav_Checked" ToolTip="通知">
               <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="&#xEA8F;" FontFamily="{StaticResource GlyphFont}" FontSize="18" HorizontalAlignment="Center"/>
-                <TextBlock Text="通知" FontSize="11.5" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                <TextBlock Text="&#xEA8F;" FontFamily="{StaticResource GlyphFont}" FontSize="15" HorizontalAlignment="Center"/>
+                <TextBlock Text="通知" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center"/>
               </StackPanel>
             </RadioButton>
             <RadioButton x:Name="KeysNav" Grid.Column="6" Style="{StaticResource SettingsNavStyle}" GroupName="SettingsNav"
                          Tag="3" Checked="SettingsNav_Checked" ToolTip="快捷键">
               <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="&#xE765;" FontFamily="{StaticResource GlyphFont}" FontSize="18" HorizontalAlignment="Center"/>
-                <TextBlock Text="快捷键" FontSize="11.5" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                <TextBlock Text="&#xE765;" FontFamily="{StaticResource GlyphFont}" FontSize="15" HorizontalAlignment="Center"/>
+                <TextBlock Text="快捷键" FontSize="10.5" Margin="0,2,0,0" HorizontalAlignment="Center"/>
               </StackPanel>
             </RadioButton>
           </Grid>
 
           <!-- Fixed-height page area (tallest pane = 托盘). Switching tabs only fades / slides the
                content inside this locked box, so the card height never changes. -->
-          <Grid x:Name="SettingsPanes" Height="224" ClipToBounds="True" Margin="0">
+          <Grid x:Name="SettingsPanes" Height="166" ClipToBounds="True" Margin="0">
 
             <!-- ===== 通用 ===== -->
-            <Grid x:Name="GeneralPane" Margin="14,22,12,12" Visibility="Visible">
+            <Grid x:Name="GeneralPane" Margin="14,10,12,6" Visibility="Visible">
               <StackPanel>
                 <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
                   <StackPanel>
-                    <Grid Height="44" Margin="12,0,11,0">
+                    <Grid Height="40" Margin="12,0,11,0">
                       <TextBlock Text="开机自动启动" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <ToggleButton x:Name="AutoStartSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                     Click="AutoStartSwitch_Click"/>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <Grid Height="44" Margin="12,0,11,0">
+                    <Grid Height="40" Margin="12,0,11,0">
                       <TextBlock Text="隐藏系统声音" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <ToggleButton x:Name="HideSystemSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                     Click="HideSystemSwitch_Click"/>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <Grid Height="44" Margin="12,0,11,0">
+                    <Grid Height="40" Margin="12,0,11,0">
                       <TextBlock Text="隐藏 Wallpaper" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <ToggleButton x:Name="HideWallpaperSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                     Click="HideWallpaperSwitch_Click"/>
@@ -239,11 +239,11 @@
             </Grid>
 
             <!-- ===== 托盘 ===== -->
-            <Grid x:Name="TrayPane" Margin="14,22,12,12" Visibility="Collapsed">
+            <Grid x:Name="TrayPane" Margin="14,10,12,6" Visibility="Collapsed">
               <StackPanel>
                 <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
                   <StackPanel>
-                    <Grid Height="46" Margin="12,0,11,0">
+                    <Grid Height="42" Margin="12,0,11,0">
                       <TextBlock Text="滚轮每格调整音量" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="{DynamicResource SlotBrush}" CornerRadius="7" Padding="2">
                         <StackPanel Orientation="Horizontal">
@@ -256,28 +256,27 @@
                       </Border>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <TextBlock Text="鼠标中键单击托盘图标" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource SubTextBrush}" Margin="12,10,0,2"/>
+                    <TextBlock Text="鼠标中键单击托盘图标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" Margin="12,3,0,0"/>
                     <RadioButton x:Name="MiddleMuteItem" Content="静音 / 取消静音" Tag="ToggleMute" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                     <RadioButton x:Name="MiddleNextItem" Content="切换到下一输出设备" Tag="NextOutput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                     <RadioButton x:Name="MiddleNextInputItem" Content="切换到下一输入设备" Tag="NextInput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
-                    <Border Height="6"/>
                   </StackPanel>
                 </Border>
               </StackPanel>
             </Grid>
 
             <!-- ===== 通知 ===== -->
-            <Grid x:Name="NotifyPane" Margin="14,22,12,12" Visibility="Collapsed">
+            <Grid x:Name="NotifyPane" Margin="14,10,12,6" Visibility="Collapsed">
               <StackPanel>
                 <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
                   <StackPanel>
-                    <Grid Height="44" Margin="12,0,11,0">
+                    <Grid Height="40" Margin="12,0,11,0">
                       <TextBlock Text="音量调节提示" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <ToggleButton x:Name="VolumeOsdSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                     Click="VolumeOsdSwitch_Click"/>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <Grid Height="44" Margin="12,0,11,0">
+                    <Grid Height="40" Margin="12,0,11,0">
                       <TextBlock Text="设备切换提示" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <ToggleButton x:Name="DeviceToastSwitch" Style="{StaticResource SwitchStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"
                                     Click="DeviceToastSwitch_Click"/>
@@ -288,11 +287,11 @@
             </Grid>
 
             <!-- ===== 快捷键 ===== -->
-            <Grid x:Name="KeysPane" Margin="14,22,12,12" Visibility="Collapsed">
+            <Grid x:Name="KeysPane" Margin="14,10,12,6" Visibility="Collapsed">
               <StackPanel>
                 <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
                   <StackPanel>
-                    <Grid Height="46" Margin="12,0,11,0">
+                    <Grid Height="42" Margin="12,0,11,0">
                       <TextBlock Text="切换输出设备" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <Button x:Name="OutputHotkeyBox" Style="{StaticResource HotkeyBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
                               Click="OutputHotkeyBox_Click" PreviewMouseRightButtonUp="HotkeyBox_RightClick"
@@ -304,7 +303,7 @@
                       </Button>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <Grid Height="46" Margin="12,0,11,0">
+                    <Grid Height="42" Margin="12,0,11,0">
                       <TextBlock Text="切换输入设备" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <Button x:Name="InputHotkeyBox" Style="{StaticResource HotkeyBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
                               Click="InputHotkeyBox_Click" PreviewMouseRightButtonUp="HotkeyBox_RightClick"
