@@ -209,7 +209,7 @@
 
           <!-- Fixed-height page area (tallest pane = 托盘). Switching tabs only fades / slides the
                content inside this locked box, so the card height never changes. -->
-          <Grid x:Name="SettingsPanes" Height="166" ClipToBounds="True" Margin="0">
+          <Grid x:Name="SettingsPanes" Height="192" ClipToBounds="True" Margin="0">
 
             <!-- ===== 通用 ===== -->
             <Grid x:Name="GeneralPane" Margin="14,10,12,6" Visibility="Visible">
@@ -256,7 +256,7 @@
                       </Border>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <TextBlock Text="鼠标中键单击托盘图标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" Margin="12,3,0,0"/>
+                    <TextBlock Text="鼠标中键单击托盘图标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" Margin="12,8,0,10"/>
                     <RadioButton x:Name="MiddleMuteItem" Content="静音 / 取消静音" Tag="ToggleMute" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                     <RadioButton x:Name="MiddleNextItem" Content="切换到下一输出设备" Tag="NextOutput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                     <RadioButton x:Name="MiddleNextInputItem" Content="切换到下一输入设备" Tag="NextInput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
