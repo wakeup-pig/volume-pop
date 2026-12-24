@@ -29,10 +29,10 @@
     <SolidColorBrush x:Key="SetLineBrush" Color="#ECECEE"/>
     <SolidColorBrush x:Key="SwitchOffBrush" Color="#C9C9CD"/>
     <SolidColorBrush x:Key="ThumbStrokeBrush" Color="#66000000"/>
-    <SolidColorBrush x:Key="OsdBrush" Color="#D7D7D7"/>
-    <SolidColorBrush x:Key="OsdInkBrush" Color="#191919"/>
-    <SolidColorBrush x:Key="OsdTrackBrush" Color="#ABABAD"/>
-    <SolidColorBrush x:Key="OsdFillBrush" Color="#0078D4"/>
+    <SolidColorBrush x:Key="OsdBrush" Color="#F3F3F3"/>
+    <SolidColorBrush x:Key="OsdInkBrush" Color="#1A1A1A"/>
+    <SolidColorBrush x:Key="OsdTrackBrush" Color="#8A8A8A"/>
+    <SolidColorBrush x:Key="OsdFillBrush" Color="#0067C0"/>
     <SolidColorBrush x:Key="LivePeakBrush" Color="#52A3E2"/>
     <SolidColorBrush x:Key="LivePeakGlowBrush" Color="#3352A3E2"/>
     <SolidColorBrush x:Key="LivePeakHeadBrush" Color="#D1E9FA"/>

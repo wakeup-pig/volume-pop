@@ -256,7 +256,7 @@
                       </Border>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <TextBlock Text="鼠标中键单击托盘图标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" Margin="12,8,0,10"/>
+                    <TextBlock Text="鼠标中键单击托盘图标" FontSize="13.5" Foreground="{DynamicResource InkBrush}" Margin="12,10,0,8"/>
                     <RadioButton x:Name="MiddleMuteItem" Content="静音 / 取消静音" Tag="ToggleMute" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                     <RadioButton x:Name="MiddleNextItem" Content="切换到下一输出设备" Tag="NextOutput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>
                     <RadioButton x:Name="MiddleNextInputItem" Content="切换到下一输入设备" Tag="NextInput" Style="{StaticResource RadioRowStyle}" GroupName="TrayMiddle" Checked="TrayMiddle_Checked"/>

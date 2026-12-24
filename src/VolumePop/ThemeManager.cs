@@ -33,10 +33,10 @@ public static class ThemeManager
         ("SetLineBrush",     "#ECECEE", "#3E3E3E"),
         ("SwitchOffBrush",   "#C9C9CD", "#5C5C5C"),
         ("ThumbStrokeBrush", "#66000000", "#66000000"),
-        ("OsdBrush",         "#D7D7D7", "#2C2C2C"),
-        ("OsdInkBrush",      "#191919", "#FFFFFF"),
-        ("OsdTrackBrush",    "#ABABAD", "#9A9A9C"),
-        ("OsdFillBrush",     "#0078D4", "#4CC2FF"),
+        ("OsdBrush",         "#F3F3F3", "#2C2C2C"),
+        ("OsdInkBrush",      "#1A1A1A", "#FFFFFF"),
+        ("OsdTrackBrush",    "#8A8A8A", "#9A9A9C"),
+        ("OsdFillBrush",     "#0067C0", "#4CC2FF"),
         ("LivePeakBrush",    "#52A3E2", "#8AD6FF"),
         ("LivePeakHeadBrush","#D1E9FA", "#E0F4FF"),
         ("DangerInkBrush",        "#C42B1C", "#FF8B80"),
@@ -162,7 +162,7 @@ public static class ThemeManager
         // while the tray wheel OSD uses the base accent (AccentPalette[3] = #0078D4).
         Set(res, "AccentBrush", accent);
         Set(res, "FlyoutFillBrush", IsDark ? lightAccent : dark1Accent);
-        Set(res, "OsdFillBrush", accent);
+        Set(res, "OsdFillBrush", IsDark ? lightAccent : dark1Accent);
         Set(res, "AccentSoftBrush", Color.FromArgb(IsDark ? (byte)0x2E : (byte)0x1F, accent.R, accent.G, accent.B));
         // Live peak band: a luminous translucent core plus a wider, faint halo (no white head).
         Set(res, "LivePeakBrush", Mix(accent, Colors.White, IsDark ? 0.30 : 0.14));

@@ -10,6 +10,7 @@ public partial class App : Application
 {
     private Mutex? _mutex;
     private TrayIconHost? _tray;
+    private TrayGlyphOverlay? _overlay;
     private MainWindow? _window;
 
     // Tray speaker icon state: keyboard / system volume changes arrive through OnVolumeNotification,
@@ -110,6 +111,7 @@ public partial class App : Application
 
     private void CreateTray()
     {
+        _overlay = new TrayGlyphOverlay();
         _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
         _tray.LeftClick += () => _window?.ToggleFromTray();
         _tray.RightClick += ShowTrayMenu;
@@ -263,9 +265,13 @@ public partial class App : Application
                     _trayLightTaskbar = lightTaskbar;
                     _trayLevel = level;
                     _tray?.SetIcon(icon);
+                    // Show the exact same glyph immediately over Explorer's stale tray icon.
+                    var rect = _tray?.IconRectDip();
+                    if (rect.HasValue) _overlay?.Flash(rect.Value, icon);
                 }
             }
-            string tip = muted ? $"输出：{OutputTipName()} · 已静音" : $"输出：{OutputTipName()} · {pct}%";
+            // Native Win11 tray tooltip wording: "扬声器 (K02BS): 64%".
+            string tip = muted ? $"扬声器 ({OutputTipName()}): 静音" : $"扬声器 ({OutputTipName()}): {pct}%";
             if (tip != _trayTip)
             {
                 _trayTip = tip;
@@ -322,8 +328,9 @@ public partial class App : Application
     private void QueueThemeRefresh()
     {
         if (Interlocked.Exchange(ref _themeQueued, 1) == 1) return;
-        // Windows can momentarily steal focus while applying an accent colour; keep an open flyout.
-        _window?.SuppressDeactivate(900);
+        // Windows can steal focus repeatedly while applying an accent colour (Settings app + system
+        // animations can span several seconds); keep an open flyout until the burst is truly over.
+        _window?.SuppressDeactivate(4000);
         try
         {
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
@@ -351,6 +358,7 @@ public partial class App : Application
         try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
         try { Audio.DefaultDeviceChanged -= OnDefaultDeviceChanged; } catch { }
         UnhookDefaultOutput();
+        try { _overlay?.HideNow(); } catch { }
         try { _tray?.Dispose(); } catch { }
         try { _mutex?.ReleaseMutex(); } catch { }
         _mutex?.Dispose();

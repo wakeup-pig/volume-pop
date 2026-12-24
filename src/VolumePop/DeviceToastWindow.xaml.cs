@@ -65,11 +65,11 @@ public partial class DeviceToastWindow : Window
             Left = Math.Round(left);
             Top = Math.Round(wa.Bottom - ActualHeight - 2);
 
-            BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(150))
+            BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
             });
-            Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(190))
+            Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(22, 0, TimeSpan.FromMilliseconds(220))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
             });
@@ -84,16 +84,8 @@ public partial class DeviceToastWindow : Window
         _hideTimer.Start();
     }
 
-    public void HideNow()
-    {
-        _hideTimer.Stop();
-        _gen++;
-        _hiding = false;
-        if (!IsVisible) return;
-        BeginAnimation(OpacityProperty, null);
-        Opacity = 0;
-        Hide();
-    }
+    /// <summary>Dismisses with the same downward slide + fade as the normal timeout.</summary>
+    public void HideNow() => BeginHide();
 
     private void BeginHide()
     {

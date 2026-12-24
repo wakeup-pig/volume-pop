@@ -99,12 +99,12 @@ public partial class VolumeOsdWindow : Window
         if (animateIn)
         {
             Opacity = Math.Max(Opacity, 0.0);
-            var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(150))
+            var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
             };
             BeginAnimation(OpacityProperty, fade);
-            Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(190))
+            Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(22, 0, TimeSpan.FromMilliseconds(220))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
             });
@@ -148,24 +148,14 @@ public partial class VolumeOsdWindow : Window
             VisibleChanged?.Invoke();
         };
         BeginAnimation(OpacityProperty, fade);
-        Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(0, 6, TimeSpan.FromMilliseconds(180))
+        Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(0, 22, TimeSpan.FromMilliseconds(200))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         });
     }
 
-    /// <summary>Hides immediately (panel opened, switch turned off, or the app exits).</summary>
-    public void CloseNow()
-    {
-        bool was = IsVisible;
-        _hideTimer.Stop();
-        _gen++;
-        _hiding = false;
-        BeginAnimation(OpacityProperty, null);
-        Opacity = 0;
-        Hide();
-        if (was) VisibleChanged?.Invoke();
-    }
+    /// <summary>Dismisses with the same downward slide + fade as the normal timeout.</summary>
+    public void CloseNow() => BeginHide();
 
     /* ================= Win32 ================= */
 

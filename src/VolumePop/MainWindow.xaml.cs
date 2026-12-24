@@ -86,10 +86,32 @@ public partial class MainWindow : Window
     private bool _settingsShown;
     private int _pageGen;
     private long _suppressDeactivateUntil;
+    private DispatcherTimer? _deactivateTimer;
 
-    /// <summary>Ignores transient focus loss while Windows is broadcasting a theme / accent change.</summary>
-    public void SuppressDeactivate(int ms) =>
+    /// <summary>
+    /// Keeps the flyout open across a theme/accent change: Windows steals focus BEFORE it broadcasts
+    /// the colour change, so a short deferred close gives the broadcast time to arrive and cancel it.
+    /// </summary>
+    public void SuppressDeactivate(int ms)
+    {
         _suppressDeactivateUntil = Math.Max(_suppressDeactivateUntil, Environment.TickCount64 + ms);
+        _deactivateTimer?.Stop();
+    }
+
+    private void ScheduleDeactivateHide()
+    {
+        if (_deactivateTimer == null)
+        {
+            _deactivateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
+            _deactivateTimer.Tick += (_, _) =>
+            {
+                _deactivateTimer.Stop();
+                if (Environment.TickCount64 >= _suppressDeactivateUntil) HidePanel();
+            };
+        }
+        _deactivateTimer.Stop();
+        _deactivateTimer.Start();
+    }
 
     /* Per-second polling must not touch WPF properties with unchanged values: the flyout is a
        layered (transparent) window rendered in software, so every needless invalidation costs CPU. */
@@ -185,8 +207,10 @@ public partial class MainWindow : Window
                 CloseDeviceMenu(animate: false);
                 return;
             }
-            HidePanel();
+            ScheduleDeactivateHide();
         };
+
+        Activated += (_, _) => _deactivateTimer?.Stop();
 
         // The device menu stays open on its own (StaysOpen=True) so the chip click toggles it
         // reliably: a press anywhere else in the panel closes it.
@@ -346,6 +370,7 @@ public partial class MainWindow : Window
 
     public void ShowNearTray(bool showSettings = false)
     {
+        _deactivateTimer?.Stop();
         _osd.CloseNow(); // big panel outranks the medium OSD
         if (!showSettings) HideDeviceToast(); // main page visible: no device-switch toast
         _sizeGen++;
@@ -480,10 +505,11 @@ public partial class MainWindow : Window
         bool? m = _audio.TryGetMute(dev);
         if (!m.HasValue) return;
         bool muted = !m.Value;
-        _audio.SetMute(dev, muted);
         double v = _audio.TryGetVolume(dev) ?? 0;
-        // Update the tray icon immediately instead of waiting for the COM notification.
+        // Swap the tray glyph BEFORE the COM mute write: even if the audio service stalls, the
+        // crossed speaker appears on this very click. Stale COM notifications are ignored by App.
         _outputSync?.Invoke(dev, muted, v);
+        _audio.SetMute(dev, muted);
         if (IsVisible) Refresh();
         ShowOsd(v, muted);
     }
@@ -607,6 +633,7 @@ public partial class MainWindow : Window
 
     private void HidePanel()
     {
+        _deactivateTimer?.Stop();
         if (!_isOpen && !_closing)
         {
             // already hidden / hiding, just make sure the timer is idle

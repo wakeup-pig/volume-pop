@@ -30,7 +30,7 @@
         <TranslateTransform x:Name="Slide" Y="0"/>
       </Border.RenderTransform>
       <Border.Effect>
-        <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.34" Color="#000000"/>
+        <DropShadowEffect BlurRadius="12" ShadowDepth="2" Direction="270" Opacity="0.14" Color="#000000"/>
       </Border.Effect>
       <Grid Margin="14,0,13,0">
         <Grid.ColumnDefinitions>
@@ -54,8 +54,8 @@
                   Background="{DynamicResource OsdFillBrush}"/>
         </Grid>
 
-        <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="20"
-                   FontSize="15" FontWeight="Medium"
+        <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="18"
+                   FontSize="12"
                    Foreground="{DynamicResource OsdInkBrush}"
                    TextAlignment="Right" VerticalAlignment="Center"/>
       </Grid>

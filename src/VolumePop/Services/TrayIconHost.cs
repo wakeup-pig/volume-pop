@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
@@ -20,6 +21,7 @@ public sealed class TrayIconHost : IDisposable
     // NOTIFYICON_VERSION_4 callback events (LOWORD(lParam)).
     private const int NIN_SELECT = 0x0400;
     private const int NIN_KEYSELECT = 0x0401;
+    private const int WM_MBUTTONDOWN = 0x0207;
     private const int WM_MBUTTONUP = 0x0208;
     private const int WM_CONTEXTMENU = 0x007B;
 
@@ -58,6 +60,7 @@ public sealed class TrayIconHost : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly NativeMethods.HookProc _hookProc;
     private IntPtr _hook;
+    private long _lastMiddleTick = long.MinValue / 2;
     private DispatcherTimer? _addRetry;
     private Drawing.Icon _icon;
     private string _tip;
@@ -94,6 +97,9 @@ public sealed class TrayIconHost : IDisposable
     {
         if (_disposed || icon == null || ReferenceEquals(icon, _icon)) return;
         _icon = icon;
+        // Explorer occasionally throttles a single NIM_MODIFY; a second immediate call makes the
+        // new glyph land on the first paint instead of waiting for its next tray refresh tick.
+        Modify(NIF_ICON);
         Modify(NIF_ICON);
     }
 
@@ -183,8 +189,16 @@ public sealed class TrayIconHost : IDisposable
                     RightClick?.Invoke();
                     handled = true;
                     break;
+                case WM_MBUTTONDOWN:
                 case WM_MBUTTONUP:
-                    MiddleClick?.Invoke();
+                    // Trigger on press (not release) to shave the button-hold time off the icon swap;
+                    // de-duplicate so shells that forward both messages only act once.
+                    long now = Environment.TickCount64;
+                    if (now - _lastMiddleTick > 250)
+                    {
+                        _lastMiddleTick = now;
+                        MiddleClick?.Invoke();
+                    }
                     handled = true;
                     break;
             }
@@ -257,6 +271,27 @@ public sealed class TrayIconHost : IDisposable
             };
             if (NativeMethods.Shell_NotifyIconGetRect(ref id, out var r) != 0) return null;
             return (r.left + r.right) / 2.0;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Tray icon rectangle in WPF device-independent pixels, for the instant glyph overlay.</summary>
+    public Rect? IconRectDip()
+    {
+        if (_disposed) return null;
+        try
+        {
+            var id = new NativeMethods.NOTIFYICONIDENTIFIER
+            {
+                cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
+                hWnd = _hwnd,
+                uID = TrayId
+            };
+            if (NativeMethods.Shell_NotifyIconGetRect(ref id, out var r) != 0) return null;
+            double scale = NativeMethods.GetDpiForWindow(_hwnd) / 96.0;
+            if (scale <= 0) scale = 1;
+            return new Rect(r.left / scale, r.top / scale,
+                            (r.right - r.left) / scale, (r.bottom - r.top) / scale);
         }
         catch { return null; }
     }
@@ -354,6 +389,9 @@ public sealed class TrayIconHost : IDisposable
 
         [DllImport("shell32.dll")]
         public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT iconLocation);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetDpiForWindow(IntPtr hwnd);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern uint RegisterWindowMessageW(string lpString);
