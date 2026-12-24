@@ -260,7 +260,7 @@
     <!-- ============ settings radio row ============ -->
     <Style x:Key="RadioRowStyle" TargetType="{x:Type RadioButton}">
       <Setter Property="Height" Value="30"/>
-      <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource ChipLabelBrush}"/>
       <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
       <Setter Property="FontSize" Value="13"/>
       <Setter Property="Focusable" Value="False"/>
