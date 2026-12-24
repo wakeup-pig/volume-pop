@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using Microsoft.Win32;
 using NAudio.CoreAudioApi;
@@ -36,19 +37,22 @@ public partial class App : Application
         ThemeManager.Apply();
 
         Settings = new SettingsService();
-        Settings.ApplyAutoStart();
-        if (ShortcutService.Ensure(Settings.Current)) Settings.Save();
+        // Put the tray icon up first: the app is live in the notification area almost immediately
+        // after logon; the heavier audio / shortcut work runs right after at idle priority.
+        CreateTray();
+
         Audio = new AudioService();
         Audio.DefaultDeviceChanged += OnDefaultDeviceChanged;
 
         _window = new MainWindow(Settings, Audio, OnOutputVolumeRead);
         MainWindow = _window;
 
-        CreateTray();
         _window.TrayCenterX = () => _tray?.IconCenterX();
         _window.OsdVisibilityChanged += ApplyTrayTip;
         _window.IsVisibleChanged += (_, _) => ApplyTrayTip();
-        SyncTrayFromDevice();
+        _window.HotkeysChanged += ApplyHotkeys;
+        if (_tray != null) _tray.HotkeyPressed += OnGlobalHotkey;
+        ApplyHotkeys();
 
         try
         {
@@ -60,9 +64,42 @@ public partial class App : Application
         if (e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase)))
             _window.ShowNearTray();
 
-        // Warm audio / session / render caches once the UI is idle so the first open is instant.
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
-            new Action(() => _window?.WarmUp()));
+        // One-time work after the tray icon is visible: auto-start entry, shortcuts, the initial
+        // volume / tray icon sync and the first-use audio caches for an instant first open.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            try
+            {
+                Settings.ApplyAutoStart();
+                if (ShortcutService.Ensure(Settings.Current)) Settings.Save();
+                SyncTrayFromDevice();
+                _window?.WarmUp();
+            }
+            catch { }
+        }));
+    }
+
+    private void ApplyHotkeys()
+    {
+        if (_tray == null || _window == null) return;
+        try
+        {
+            _tray.UnregisterHotkey(1);
+            _tray.UnregisterHotkey(2);
+            if (HotkeySpec.Parse(_window.OutputHotkey) is { } o) _tray.RegisterHotkey(1, o.Modifiers, o.VirtualKey);
+            if (HotkeySpec.Parse(_window.InputHotkey) is { } i) _tray.RegisterHotkey(2, i.Modifiers, i.VirtualKey);
+        }
+        catch { }
+    }
+
+    private void OnGlobalHotkey(int id)
+    {
+        try
+        {
+            if (id == 1) _window?.SwitchToNextOutput();
+            else if (id == 2) _window?.SwitchToNextInput();
+        }
+        catch { }
     }
 
     private void CreateTray()
@@ -88,6 +125,14 @@ public partial class App : Application
         var menu = new TrayMenuWindow();
         _trayMenu = menu;
         menu.SettingsRequested += () => _window?.ShowNearTray(showSettings: true);
+        menu.SoundSettingsRequested += () =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("ms-settings:sound") { UseShellExecute = true });
+            }
+            catch { }
+        };
         menu.ExitRequested += () =>
         {
             _window?.AllowClose();

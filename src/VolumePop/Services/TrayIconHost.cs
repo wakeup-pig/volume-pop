@@ -42,12 +42,16 @@ public sealed class TrayIconHost : IDisposable
     public event Action? MiddleClick;
     public event Action<int>? Wheel;
 
+    /// <summary>Raised with the registered id when a global hotkey fires (WM_HOTKEY).</summary>
+    public event Action<int>? HotkeyPressed;
+
     private readonly HwndSource _source;
     private readonly IntPtr _hwnd;
     private readonly uint _taskbarCreated;
     private readonly Dispatcher _dispatcher;
     private readonly NativeMethods.HookProc _hookProc;
     private IntPtr _hook;
+    private DispatcherTimer? _addRetry;
     private Drawing.Icon _icon;
     private string _tip;
     private bool _disposed;
@@ -99,11 +103,40 @@ public sealed class TrayIconHost : IDisposable
     {
         if (_disposed) return;
         var data = MakeData(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
-        NativeMethods.Shell_NotifyIconW(NIM_ADD, ref data);
-        var ver = data;
-        ver.uVersion = NOTIFYICON_VERSION_4;
-        ver.uFlags = 0;
-        NativeMethods.Shell_NotifyIconW(NIM_SETVERSION, ref ver);
+        if (NativeMethods.Shell_NotifyIconW(NIM_ADD, ref data))
+        {
+            var ver = data;
+            ver.uVersion = NOTIFYICON_VERSION_4;
+            ver.uFlags = 0;
+            NativeMethods.Shell_NotifyIconW(NIM_SETVERSION, ref ver);
+            _addRetry?.Stop();
+            return;
+        }
+        // At logon the taskbar may not be ready yet: retry shortly instead of waiting for the
+        // TaskbarCreated broadcast (which can have fired before our window existed).
+        if (_addRetry == null)
+        {
+            _addRetry = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(300)
+            };
+            _addRetry.Tick += (_, _) => Add();
+        }
+        if (!_addRetry.IsEnabled) _addRetry.Start();
+    }
+
+    /// <summary>Registers a system-wide hotkey on the hidden tray message window.</summary>
+    public bool RegisterHotkey(int id, uint modifiers, uint vk)
+    {
+        if (_disposed) return false;
+        try { return NativeMethods.RegisterHotKey(_hwnd, id, modifiers | 0x4000 /* MOD_NOREPEAT */, vk); }
+        catch { return false; }
+    }
+
+    public void UnregisterHotkey(int id)
+    {
+        if (_disposed) return;
+        try { NativeMethods.UnregisterHotKey(_hwnd, id); } catch { }
     }
 
     private void Modify(uint flags)
@@ -152,6 +185,12 @@ public sealed class TrayIconHost : IDisposable
         else if (_taskbarCreated != 0 && msg == unchecked((int)_taskbarCreated))
         {
             Add();
+        }
+        else if (msg == 0x0312 /* WM_HOTKEY */)
+        {
+            int id = (int)wParam;
+            try { HotkeyPressed?.Invoke(id); } catch { }
+            handled = true;
         }
         return IntPtr.Zero;
     }
@@ -218,6 +257,7 @@ public sealed class TrayIconHost : IDisposable
         _disposed = true;
         try
         {
+            _addRetry?.Stop();
             if (_hook != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_hook);
             _hook = IntPtr.Zero;
         }
@@ -307,5 +347,11 @@ public sealed class TrayIconHost : IDisposable
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr GetModuleHandleW(string? lpModuleName);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     }
 }

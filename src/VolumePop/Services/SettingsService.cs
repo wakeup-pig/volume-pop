@@ -20,9 +20,9 @@ public enum TrayMiddleAction
 
 public class AppSettings
 {
-    /// <summary>5 = device-switch toast defaults to ON; middle-click always acts (no "do nothing").</summary>
+    /// <summary>6 = global hotkeys for switching output / input devices.</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     public bool AutoStart { get; set; } = true;
     public bool HideSystemSounds { get; set; } = true;
@@ -37,6 +37,11 @@ public class AppSettings
     public bool ShowVolumeOsd { get; set; } = true;
     /// <summary>Show a bottom-right notification when the default speaker / microphone changes.</summary>
     public bool DeviceSwitchToast { get; set; } = true;
+
+    /// <summary>Global hotkey ("mods:vk") that switches to the next output device; null = unset.</summary>
+    public string? OutputHotkey { get; set; }
+    /// <summary>Global hotkey ("mods:vk") that switches to the next input device; null = unset.</summary>
+    public string? InputHotkey { get; set; }
 
     /// <summary>Desktop / Start-menu shortcuts were created for <see cref="ShortcutExe"/>.</summary>
     public bool ShortcutsCreated { get; set; }

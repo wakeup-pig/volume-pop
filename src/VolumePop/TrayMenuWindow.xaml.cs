@@ -13,6 +13,7 @@ namespace VolumePop;
 public partial class TrayMenuWindow : Window
 {
     public event Action? SettingsRequested;
+    public event Action? SoundSettingsRequested;
     public event Action? ExitRequested;
 
     private bool _ready;
@@ -81,6 +82,13 @@ public partial class TrayMenuWindow : Window
     private void SettingsItem_Click(object sender, RoutedEventArgs e)
     {
         var handler = SettingsRequested;
+        CloseMenu();
+        handler?.Invoke();
+    }
+
+    private void SoundItem_Click(object sender, RoutedEventArgs e)
+    {
+        var handler = SoundSettingsRequested;
         CloseMenu();
         handler?.Invoke();
     }

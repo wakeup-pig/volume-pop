@@ -22,6 +22,10 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- WFAC010: high-DPI is configured in app.manifest on purpose (WPF window positioning needs PerMonitorV2) -->
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <!-- Precompiled (ReadyToRun) images cut JIT time at logon so the app is already running fast. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
+    <TieredCompilationQuickStartup>true</TieredCompilationQuickStartup>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +40,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\*.ico" />
+    <Resource Include="Assets\*.png" />
   </ItemGroup>
 
 </Project>

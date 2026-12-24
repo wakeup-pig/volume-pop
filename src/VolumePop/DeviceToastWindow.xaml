@@ -19,11 +19,11 @@
         SnapsToDevicePixels="True"
         Opacity="0">
   <!-- Compact bottom-right pill shown when the default speaker or microphone changes.
-       Same surface and fixed light palette as the volume OSD so both read as one family:
-       just the device glyph and its name — no captions, badges or accent dots. -->
+       Same surface and palette as the volume OSD (light in light mode, native dark #2C2C2C in
+       dark mode) so both read as one family: just the device glyph and its name. -->
   <Grid Margin="8" IsHitTestVisible="False">
     <Border Height="42"
-            Background="#D7D7D7"
+            Background="{DynamicResource OsdBrush}"
             CornerRadius="8">
       <Border.RenderTransform>
         <TranslateTransform x:Name="Slide" Y="0"/>
@@ -39,10 +39,10 @@
         </Grid.ColumnDefinitions>
         <TextBlock x:Name="Glyph" Grid.Column="0" Text="&#xE767;"
                    FontFamily="{StaticResource GlyphFont}" FontSize="14"
-                   Foreground="#191919"
+                   Foreground="{DynamicResource OsdInkBrush}"
                    HorizontalAlignment="Left" VerticalAlignment="Center"/>
         <TextBlock x:Name="DeviceName" Grid.Column="2" Text="—"
-                   FontSize="12.5" FontWeight="Medium" Foreground="#191919"
+                   FontSize="13" FontWeight="Medium" Foreground="{DynamicResource OsdInkBrush}"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                    TextWrapping="NoWrap"/>
       </Grid>

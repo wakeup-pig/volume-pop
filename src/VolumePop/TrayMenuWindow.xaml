@@ -39,7 +39,20 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="&#xE713;" FontFamily="{StaticResource GlyphFont}" FontSize="14"
                        Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-            <TextBlock Grid.Column="1" Text="设置" FontSize="13" Foreground="{DynamicResource InkBrush}"
+            <TextBlock Grid.Column="1" Text="设置" FontSize="14" Foreground="{DynamicResource InkBrush}"
+                       VerticalAlignment="Center" Margin="4,0,0,0"/>
+          </Grid>
+        </Button>
+
+        <Button x:Name="SoundItem" Style="{StaticResource TrayMenuItemStyle}" Click="SoundItem_Click">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="20"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="&#xE767;" FontFamily="{StaticResource GlyphFont}" FontSize="14"
+                       Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+            <TextBlock Grid.Column="1" Text="声音设置" FontSize="14" Foreground="{DynamicResource InkBrush}"
                        VerticalAlignment="Center" Margin="4,0,0,0"/>
           </Grid>
         </Button>
@@ -54,7 +67,7 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="&#xE7E8;" FontFamily="{StaticResource GlyphFont}" FontSize="14"
                        Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-            <TextBlock Grid.Column="1" Text="退出" FontSize="13" Foreground="{DynamicResource InkBrush}"
+            <TextBlock Grid.Column="1" Text="退出" FontSize="14" Foreground="{DynamicResource InkBrush}"
                        VerticalAlignment="Center" Margin="4,0,0,0"/>
           </Grid>
         </Button>

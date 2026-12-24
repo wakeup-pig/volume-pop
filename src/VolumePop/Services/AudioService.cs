@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 
@@ -7,6 +8,11 @@ namespace VolumePop.Services;
 public class SessionInfo
 {
     public required AudioSessionControl Control { get; init; }
+    /// <summary>
+    /// Every live session grouped under this application (an app such as Edge can spread audio
+    /// over several helper processes / sessions; peak metering has to watch all of them).
+    /// </summary>
+    public IReadOnlyList<AudioSessionControl> Controls { get; init; } = Array.Empty<AudioSessionControl>();
     public required int Pid { get; init; }
     /// <summary>Grouping / settings key: exe path, "pid:N" or "sys".</summary>
     public required string Key { get; init; }
@@ -201,14 +207,48 @@ public class AudioService
         catch { return null; }
     }
 
+    private static readonly CompareInfo ZhCompare = CultureInfo.GetCultureInfo("zh-CN").CompareInfo;
+
+    private static bool StartsWithCjk(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return false;
+        char c = s.TrimStart()[0];
+        return (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x2FA1F);
+    }
+
+    /// <summary>
+    /// Fixed order for applications and devices: Latin / digit names first (A–Z, case-insensitive),
+    /// then Chinese names sorted by pinyin (zh-CN collation, built into Windows / ICU).
+    /// </summary>
+    public static int CompareDisplayNames(string? a, string? b)
+    {
+        a ??= "";
+        b ??= "";
+        bool ca = StartsWithCjk(a), cb = StartsWithCjk(b);
+        if (ca != cb) return ca ? 1 : -1;
+        if (!ca)
+        {
+            int c = string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+            if (c != 0) return c;
+        }
+        else
+        {
+            int z = 0;
+            try { z = ZhCompare.Compare(a, b, CompareOptions.None); } catch { }
+            if (z != 0) return z;
+        }
+        return string.CompareOrdinal(a, b);
+    }
+
     /// <summary>
     /// Enumerates the audio sessions living on the given output device, grouped by application.
     /// Idle background helpers without any window (e.g. a lighting service holding a silent session)
-    /// are skipped, mirroring the Windows volume mixer.
+    /// are skipped, and a session whose process has exited is dropped even if Windows still reports
+    /// it for a moment. System sounds come first, then Latin names A–Z, then Chinese names by pinyin.
     /// </summary>
     public List<SessionInfo> GetSessions(MMDevice device, bool includeSystem, bool hideWallpaper, int selfPid)
     {
-        var found = new Dictionary<string, (AudioSessionControl control, bool active, int pid, bool isSystem, AppIdentity? id)>(StringComparer.OrdinalIgnoreCase);
+        var groups = new Dictionary<string, Group>(StringComparer.OrdinalIgnoreCase);
         var list = new List<SessionInfo>();
         var seenPids = new HashSet<int>();
         _processSnapshot = null; // rebuild once per refresh so recycled PIDs / new windows are seen
@@ -236,41 +276,61 @@ public class AudioService
                 catch { continue; }
 
                 if (state == AudioSessionState.AudioSessionStateExpired) continue;
-                seenPids.Add(pid);
 
                 bool isSystem = pid == 0 || IsSystemSession(session);
+                string key;
+                AppIdentity? identity = null;
+                bool active = state == AudioSessionState.AudioSessionStateActive;
+
                 if (isSystem)
                 {
                     if (!includeSystem) continue;
-                    string sysKey = "sys";
-                    bool sysActive = state == AudioSessionState.AudioSessionStateActive;
-                    if (!found.TryGetValue(sysKey, out var prevSys) || (sysActive && !prevSys.active))
-                        found[sysKey] = (session, sysActive, 0, true, null);
-                    continue;
+                    key = "sys";
+                }
+                else
+                {
+                    if (pid == selfPid) continue;
+
+                    // Guard against entries whose process has already exited (Windows can keep an
+                    // inactive session visible briefly, which left stale rows in the flyout).
+                    var snap = _processSnapshot ??= AppResolver.Capture();
+                    if (!snap.HasProcess(pid)) continue;
+
+                    // Always read SimpleAudioVolume once: sessions that fail here are broken.
+                    SimpleAudioVolume? vol;
+                    try { vol = session.SimpleAudioVolume; }
+                    catch { continue; }
+                    if (vol == null) continue;
+
+                    identity = IdentityFor(pid);
+                    if (identity == null) continue;
+                    if (identity.Key == "pid:" + selfPid) continue;
+                    if (identity.IsWallpaper && hideWallpaper) continue;
+
+                    // Idle background helper (service / hidden helper) without any window: the native
+                    // mixer does not list those, and they only add clutter.
+                    if (!active && !identity.HasWindow) continue;
+
+                    key = identity.Key;
                 }
 
-                if (pid == selfPid) continue;
+                if (!groups.TryGetValue(key, out var g))
+                {
+                    g = new Group();
+                    groups[key] = g;
+                }
+                g.Controls.Add(session);
+                if (!isSystem) seenPids.Add(pid);
 
-                // Always read SimpleAudioVolume once: sessions that fail here are broken.
-                SimpleAudioVolume? vol;
-                try { vol = session.SimpleAudioVolume; }
-                catch { continue; }
-                if (vol == null) continue;
-
-                var identity = IdentityFor(pid);
-                if (identity == null) continue;
-                if (identity.Key == "pid:" + selfPid) continue;
-
-                bool active = state == AudioSessionState.AudioSessionStateActive;
-                if (identity.IsWallpaper && hideWallpaper) continue;
-
-                // Idle background helper (service / hidden helper) without any window: the native
-                // mixer does not list those, and they only add clutter.
-                if (!active && !identity.HasWindow) continue;
-
-                string key = identity.Key;
-                if (!found.TryGetValue(key, out var prev) || (active && !prev.active))
-                    found[key] = (session, active, pid, false, identity);
+                // Prefer an active session as the primary one (volume / mute / icon / name source).
+                if (g.Primary == null || (active && !g.Active))
+                {
+                    g.Primary = session;
+                    g.Active = active;
+                    g.Pid = pid;
+                    g.IsSystem = isSystem;
+                    g.Identity = identity;
+                }
             }
         }
         catch
@@ -278,19 +338,21 @@ public class AudioService
             // device removed / endpoint unavailable
         }
 
-        foreach (var kv in found)
+        foreach (var kv in groups)
         {
-            var f = kv.Value;
+            var g = kv.Value;
+            if (g.Primary == null) continue;
             list.Add(new SessionInfo
             {
-                Control = f.control,
-                Pid = f.pid,
-                Key = f.isSystem ? "sys" : kv.Key,
-                LegacyKey = f.isSystem ? "sys" : f.pid.ToString(),
-                IsSystem = f.isSystem,
-                DisplayName = f.isSystem ? "系统声音" : (f.id?.Name ?? ResolveProcessName(f.pid, f.control)),
-                IconPath = f.id?.IconPath,
-                IconHwnd = f.id?.IconHwnd ?? IntPtr.Zero
+                Control = g.Primary,
+                Controls = g.Controls,
+                Pid = g.IsSystem ? 0 : g.Pid,
+                Key = g.IsSystem ? "sys" : kv.Key,
+                LegacyKey = g.IsSystem ? "sys" : g.Pid.ToString(),
+                IsSystem = g.IsSystem,
+                DisplayName = g.IsSystem ? "系统声音" : (g.Identity?.Name ?? ResolveProcessName(g.Pid, g.Primary)),
+                IconPath = g.Identity?.IconPath,
+                IconHwnd = g.Identity?.IconHwnd ?? IntPtr.Zero
             });
         }
 
@@ -301,13 +363,23 @@ public class AudioService
                 _identities.Remove(key);
         }
 
-        // System sounds first, then alphabetical.
+        // System sounds first, then Latin names A–Z, then Chinese names by pinyin.
         list.Sort((a, b) =>
         {
             if (a.IsSystem != b.IsSystem) return a.IsSystem ? -1 : 1;
-            return string.Compare(a.DisplayName, b.DisplayName, StringComparison.CurrentCultureIgnoreCase);
+            return CompareDisplayNames(a.DisplayName, b.DisplayName);
         });
         return list;
+    }
+
+    private sealed class Group
+    {
+        public AudioSessionControl? Primary;
+        public bool Active;
+        public int Pid;
+        public bool IsSystem;
+        public AppIdentity? Identity;
+        public readonly List<AudioSessionControl> Controls = new();
     }
 
     /// <summary>Live peak level (0..1) of one audio session; null when it cannot be read.</summary>

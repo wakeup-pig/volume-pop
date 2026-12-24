@@ -20,11 +20,11 @@
         Opacity="0">
   <!-- Compact volume readout that pops up above the tray icon while scrolling the wheel:
        speaker glyph · filled track · plain number, laid out like the native Windows volume OSD.
-       The colours are fixed to the light look so the readout stays identical over the desktop,
-       over full-screen apps and in dark mode (no DynamicResource palette switching here). -->
+       Follows the Windows theme (native dark surface #2C2C2C in dark mode) and the system accent
+       colour for the fill, like the native readout. -->
   <Grid Margin="8" IsHitTestVisible="False">
     <Border Height="47"
-            Background="#D7D7D7"
+            Background="{DynamicResource OsdBrush}"
             CornerRadius="9">
       <Border.RenderTransform>
         <TranslateTransform x:Name="Slide" Y="0"/>
@@ -43,20 +43,20 @@
 
         <TextBlock x:Name="Glyph" Grid.Column="0" Text="&#xE767;"
                    FontFamily="{StaticResource GlyphFont}" FontSize="16"
-                   Foreground="#191919"
+                   Foreground="{DynamicResource OsdInkBrush}"
                    HorizontalAlignment="Left" VerticalAlignment="Center"/>
 
         <Grid x:Name="TrackBar" Grid.Column="2" Height="5" VerticalAlignment="Center">
           <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
-                  Background="#ABABAD"/>
+                  Background="{DynamicResource OsdTrackBrush}"/>
           <Border x:Name="Fill" Height="4" CornerRadius="2" Width="0"
                   HorizontalAlignment="Left" VerticalAlignment="Center"
-                  Background="#2E7CD6"/>
+                  Background="{DynamicResource OsdFillBrush}"/>
         </Grid>
 
         <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="20"
                    FontSize="15" FontWeight="Medium"
-                   Foreground="#191919"
+                   Foreground="{DynamicResource OsdInkBrush}"
                    TextAlignment="Right" VerticalAlignment="Center"/>
       </Grid>
     </Border>

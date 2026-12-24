@@ -47,6 +47,9 @@ public static class AppResolver
             TakeProcessSnapshot();
         }
 
+        /// <summary>True when the process id exists in the snapshot taken at capture time.</summary>
+        public bool HasProcess(int pid) => _exeName.ContainsKey(pid);
+
         public AppIdentity Resolve(int pid)
         {
             EnsureWindows();
