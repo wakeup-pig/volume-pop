@@ -513,7 +513,7 @@
     <!-- ============ settings top icon nav (scheme C) ============ -->
     <Style x:Key="SettingsNavStyle" TargetType="{x:Type RadioButton}">
       <Setter Property="Height" Value="42"/>
-      <Setter Property="Foreground" Value="{DynamicResource SubTextBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource ChipLabelBrush}"/>
       <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="Focusable" Value="False"/>
