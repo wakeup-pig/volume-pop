@@ -102,7 +102,7 @@ public partial class MainWindow : Window
     {
         if (_deactivateTimer == null)
         {
-            _deactivateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
+            _deactivateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
             _deactivateTimer.Tick += (_, _) =>
             {
                 _deactivateTimer.Stop();

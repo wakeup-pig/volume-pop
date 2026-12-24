@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -247,7 +248,11 @@ public sealed class TrayIconHost : IDisposable
             try
             {
                 var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-                if (!IsOverIcon(info.pt) && IsInsidePanel?.Invoke(info.pt.X, info.pt.Y) != true)
+                // Only a click on the desktop / taskbar dismisses immediately. Clicking another app
+                // (e.g. Windows Settings while changing the accent colour) goes through Deactivated's
+                // deferred close so a theme broadcast can cancel it and keep the flyout open.
+                if (!IsOverIcon(info.pt) && IsInsidePanel?.Invoke(info.pt.X, info.pt.Y) != true
+                    && IsDesktopOrTaskbar(info.pt))
                 {
                     var handler = OutsideClick;
                     if (handler != null)
@@ -296,6 +301,20 @@ public sealed class TrayIconHost : IDisposable
             return (r.left + r.right) / 2.0;
         }
         catch { return null; }
+    }
+
+    private static bool IsDesktopOrTaskbar(NativeMethods.POINT pt)
+    {
+        try
+        {
+            var h = NativeMethods.WindowFromPoint(pt);
+            if (h == IntPtr.Zero) return false;
+            h = NativeMethods.GetAncestor(h, 2 /* GA_ROOT */);
+            var cls = new StringBuilder(128);
+            NativeMethods.GetClassNameW(h, cls, cls.Capacity);
+            return cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+        }
+        catch { return false; }
     }
 
     private bool IsOverIcon(NativeMethods.POINT pt)
@@ -391,6 +410,15 @@ public sealed class TrayIconHost : IDisposable
 
         [DllImport("shell32.dll")]
         public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT iconLocation);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern uint RegisterWindowMessageW(string lpString);
