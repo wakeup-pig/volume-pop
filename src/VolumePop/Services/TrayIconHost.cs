@@ -45,6 +45,13 @@ public sealed class TrayIconHost : IDisposable
     /// <summary>Raised with the registered id when a global hotkey fires (WM_HOTKEY).</summary>
     public event Action<int>? HotkeyPressed;
 
+    /// <summary>
+    /// Raised when Windows broadcasts a theme / accent colour change (WM_SETTINGCHANGE
+    /// "ImmersiveColorSet", WM_DWMCOLORIZATIONCOLORCHANGED, WM_THEMECHANGED). The handler only
+    /// marshals to the UI thread; nothing heavy runs inside the window procedure.
+    /// </summary>
+    public event Action? ThemeChanged;
+
     private readonly HwndSource _source;
     private readonly IntPtr _hwnd;
     private readonly uint _taskbarCreated;
@@ -191,6 +198,21 @@ public sealed class TrayIconHost : IDisposable
             int id = (int)wParam;
             try { HotkeyPressed?.Invoke(id); } catch { }
             handled = true;
+        }
+        else if (msg == 0x001A /* WM_SETTINGCHANGE */)
+        {
+            bool relevant = false;
+            try
+            {
+                string? area = lParam != IntPtr.Zero ? Marshal.PtrToStringUni(lParam) : null;
+                relevant = area is "ImmersiveColorSet" or "Colorthemes" or "General" or "Color";
+            }
+            catch { }
+            if (relevant) { try { ThemeChanged?.Invoke(); } catch { } }
+        }
+        else if (msg == 0x031A /* WM_THEMECHANGED */ || msg == 0x0320 /* WM_DWMCOLORIZATIONCOLORCHANGED */)
+        {
+            try { ThemeChanged?.Invoke(); } catch { }
         }
         return IntPtr.Zero;
     }

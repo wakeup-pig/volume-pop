@@ -7,8 +7,10 @@ namespace VolumePop.Services;
 
 /// <summary>
 /// Creates the desktop and Start-menu shortcuts (VolumePop.lnk) that point at the running exe and
-/// use its embedded app icon. Runs once on first launch, and again whenever the exe path changes
-/// (e.g. the user moves to a new release). Skipped when hosted by dotnet.exe (development runs).
+/// use its embedded app icon — ONLY when the shortcut does not exist yet. Existing shortcuts are
+/// never deleted or rewritten, so the desktop icon and the Start-menu pinned entry stay untouched
+/// across version updates (the exe keeps the same embedded icon, so they never need changing).
+/// Skipped when hosted by dotnet.exe (development runs).
 /// </summary>
 public static class ShortcutService
 {
@@ -38,24 +40,24 @@ public static class ShortcutService
     public static string StartMenuShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutName);
 
-    /// <summary>Creates both shortcuts when missing for this exe. Returns true if settings changed.</summary>
+    /// <summary>
+    /// Creates only the shortcuts that are missing. An existing VolumePop.lnk (desktop or Start
+    /// menu / pinned) is left byte-for-byte alone: updating the exe in place swaps the icon inside
+    /// the executable, and the pinned Start entry or desktop icon must not be disturbed.
+    /// Returns true when something was created and settings should be saved.
+    /// </summary>
     public static bool Ensure(AppSettings settings)
     {
         var exe = StandaloneExe();
         if (exe == null) return false;
-        bool sameExe = string.Equals(settings.ShortcutExe, exe, StringComparison.OrdinalIgnoreCase);
-        if (settings.ShortcutsCreated && sameExe) return false;
-        if (!CreateBoth(exe)) return false;
+        bool created = false;
+        // A half-present pair: only fill in what is absent; never recreate the other one.
+        if (!File.Exists(DesktopShortcutPath) && Create(DesktopShortcutPath, exe)) created = true;
+        if (!File.Exists(StartMenuShortcutPath) && Create(StartMenuShortcutPath, exe)) created = true;
+        if (!created) return false;
         settings.ShortcutsCreated = true;
         settings.ShortcutExe = exe;
         return true;
-    }
-
-    private static bool CreateBoth(string exe)
-    {
-        bool desktop = Create(DesktopShortcutPath, exe);
-        bool startMenu = Create(StartMenuShortcutPath, exe);
-        return desktop && startMenu;
     }
 
     private static bool Create(string lnkPath, string exe)
@@ -64,7 +66,7 @@ public static class ShortcutService
         {
             var dir = Path.GetDirectoryName(lnkPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            if (File.Exists(lnkPath)) File.Delete(lnkPath);
+            if (File.Exists(lnkPath)) return true; // never overwrite an existing shortcut / pinned entry
 
             var type = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")); // ShellLink
             if (type == null) return false;

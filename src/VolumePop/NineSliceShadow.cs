@@ -12,10 +12,9 @@ namespace VolumePop;
 public sealed class NineSliceShadow : FrameworkElement
 {
     private const double Src = 128;
-    private const double Slice = 44;
-    private const double Pad = 28;
-    private const double OffsetY = 4;
-    private const double CardMargin = 12; // matches Card.Margin in MainWindow.xaml
+    private const double Slice = 40;
+    private const double Pad = 24;       // native-like two-layer shadow baked into shadow9.png
+    private const double CardMargin = 24; // matches Card.Margin in MainWindow.xaml
 
     private static readonly BitmapSource?[,]? Pieces = Load();
 
@@ -56,7 +55,7 @@ public sealed class NineSliceShadow : FrameworkElement
         double cardW = w - CardMargin * 2, cardH = h - CardMargin * 2;
         if (cardW <= 0 || cardH <= 0) return;
 
-        double tx = cardX - Pad, ty = cardY - Pad + OffsetY;
+        double tx = cardX - Pad, ty = cardY - Pad;
         double tw = cardW + Pad * 2, th = cardH + Pad * 2;
         double[] xs = { tx, tx + Slice, tx + tw - Slice, tx + tw };
         double[] ys = { ty, ty + Slice, ty + th - Slice, ty + th };

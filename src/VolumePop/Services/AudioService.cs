@@ -13,6 +13,8 @@ public class SessionInfo
     /// over several helper processes / sessions; peak metering has to watch all of them).
     /// </summary>
     public IReadOnlyList<AudioSessionControl> Controls { get; init; } = Array.Empty<AudioSessionControl>();
+    /// <summary>Every process id that contributed a session to this grouped app (for background peak polling).</summary>
+    public IReadOnlyList<int> Pids { get; init; } = Array.Empty<int>();
     public required int Pid { get; init; }
     /// <summary>Grouping / settings key: exe path, "pid:N" or "sys".</summary>
     public required string Key { get; init; }
@@ -320,7 +322,11 @@ public class AudioService
                     groups[key] = g;
                 }
                 g.Controls.Add(session);
-                if (!isSystem) seenPids.Add(pid);
+                if (!isSystem)
+                {
+                    seenPids.Add(pid);
+                    if (!g.Pids.Contains(pid)) g.Pids.Add(pid);
+                }
 
                 // Prefer an active session as the primary one (volume / mute / icon / name source).
                 if (g.Primary == null || (active && !g.Active))
@@ -346,6 +352,7 @@ public class AudioService
             {
                 Control = g.Primary,
                 Controls = g.Controls,
+                Pids = g.Pids,
                 Pid = g.IsSystem ? 0 : g.Pid,
                 Key = g.IsSystem ? "sys" : kv.Key,
                 LegacyKey = g.IsSystem ? "sys" : g.Pid.ToString(),
@@ -380,6 +387,7 @@ public class AudioService
         public bool IsSystem;
         public AppIdentity? Identity;
         public readonly List<AudioSessionControl> Controls = new();
+        public readonly List<int> Pids = new();
     }
 
     /// <summary>Live peak level (0..1) of one audio session; null when it cannot be read.</summary>

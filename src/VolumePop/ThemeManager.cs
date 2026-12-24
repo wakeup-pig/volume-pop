@@ -150,7 +150,12 @@ public static class ThemeManager
         // the OSD, and two derived tints for the live activity band + its leading head.
         res["AccentBrush"] = new SolidColorBrush(accent);
         res["OsdFillBrush"] = new SolidColorBrush(accent);
-        res["LivePeakBrush"] = new SolidColorBrush(Mix(accent, Colors.White, IsDark ? 0.30 : 0.30));
+        // Soft accent tint behind selected settings nav cells.
+        res["AccentSoftBrush"] = new SolidColorBrush(Color.FromArgb(IsDark ? (byte)0x2E : (byte)0x1F, accent.R, accent.G, accent.B));
+        // Live peak band: a luminous translucent core plus a wider, faint halo (no white head).
+        res["LivePeakBrush"] = new SolidColorBrush(Mix(accent, Colors.White, IsDark ? 0.30 : 0.14));
+        var glowBase = Mix(accent, Colors.White, IsDark ? 0.16 : 0.05);
+        res["LivePeakGlowBrush"] = new SolidColorBrush(Color.FromArgb(IsDark ? (byte)0x4D : (byte)0x38, glowBase.R, glowBase.G, glowBase.B));
         res["LivePeakHeadBrush"] = new SolidColorBrush(Mix(accent, Colors.White, IsDark ? 0.80 : 0.84));
         res["SegmentOnBrush"] = new SolidColorBrush(Luminance(accent) > 0.62 ? Color.FromRgb(0x17, 0x17, 0x17) : Colors.White);
     }

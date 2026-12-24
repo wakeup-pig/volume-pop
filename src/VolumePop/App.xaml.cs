@@ -17,7 +17,10 @@ public partial class App : Application
     private AudioEndpointVolume? _hookedVolume;
     private bool _hasTrayVolume;
     private bool _trayMuted;
+    private double _trayPercent = double.NaN;
+    private bool _trayLightTaskbar;
     private int _trayLevel = -1;
+    private int _themeQueued;
     private string _trayTip = string.Empty; // desired tooltip; hidden while a popup (panel / OSD) covers the tray
 
     public SettingsService Settings { get; private set; } = null!;
@@ -107,6 +110,7 @@ public partial class App : Application
         _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
         _tray.LeftClick += () => _window?.ToggleFromTray();
         _tray.RightClick += ShowTrayMenu;
+        _tray.ThemeChanged += QueueThemeRefresh;
         _tray.MiddleClick += () => _window?.HandleTrayMiddleClick();
         _tray.Wheel += delta => _window?.AdjustTrayWheel(delta);
     }
@@ -234,13 +238,17 @@ public partial class App : Application
 
             // Fast path for the 1 s refresh: same visual state, no icon swap.
             bool sameIcon = _hasTrayVolume && muted == _trayMuted && level == _trayLevel;
+            _trayPercent = volumePercent;
             if (!sameIcon)
             {
-                var icon = IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), muted, volumePercent);
+                bool lightTaskbar = ThemeManager.SystemUsesLightTaskbar();
+                var icon = IconHelper.TrayIcon(lightTaskbar, muted, volumePercent);
                 if (icon != null)
                 {
                     _hasTrayVolume = true;
                     _trayMuted = muted;
+                    _trayPercent = volumePercent;
+                    _trayLightTaskbar = lightTaskbar;
                     _trayLevel = level;
                     _tray?.SetIcon(icon);
                 }
@@ -272,15 +280,39 @@ public partial class App : Application
     {
         if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color
             or UserPreferenceCategory.VisualStyle or UserPreferenceCategory.Desktop)
+            QueueThemeRefresh();
+    }
+
+    /// <summary>
+    /// Coalesces the burst of broadcasts Windows sends while the accent colour / theme is being
+    /// switched into one lightweight refresh on the UI thread: re-apply the DynamicResource palette
+    /// (the open flyout recolours live) and rebuild the monochrome tray glyph if light/dark flipped.
+    /// It deliberately does NOT re-read endpoints / sessions, so an open panel keeps animating
+    /// smoothly and sliders don't hitch while the theme colour changes.
+    /// </summary>
+    private void QueueThemeRefresh()
+    {
+        if (Interlocked.Exchange(ref _themeQueued, 1) == 1) return;
+        try
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
             {
-                ThemeManager.Apply();
-                // light / dark theme may have flipped: rebuild the tray icon with the matching glyph colour
-                _hasTrayVolume = false;
-                SyncTrayFromDevice();
-            });
+                _themeQueued = 0;
+                try { ThemeManager.Apply(); } catch { }
+                try
+                {
+                    bool light = ThemeManager.SystemUsesLightTaskbar();
+                    if (!_hasTrayVolume || light != _trayLightTaskbar)
+                    {
+                        _hasTrayVolume = false;
+                        if (!double.IsNaN(_trayPercent)) SetTrayVolume(_trayMuted, _trayPercent);
+                        else SyncTrayFromDevice();
+                    }
+                }
+                catch { }
+            }));
         }
+        catch { _themeQueued = 0; }
     }
 
     protected override void OnExit(ExitEventArgs e)

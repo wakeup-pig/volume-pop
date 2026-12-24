@@ -15,14 +15,15 @@ public enum TrayMiddleAction
 {
     None = 0,
     ToggleMute = 1,
-    NextOutput = 2
+    NextOutput = 2,
+    NextInput = 3
 }
 
 public class AppSettings
 {
-    /// <summary>6 = global hotkeys for switching output / input devices.</summary>
+    /// <summary>7 = middle-click action adds "switch to next input device".</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
 
     public bool AutoStart { get; set; } = true;
     public bool HideSystemSounds { get; set; } = true;

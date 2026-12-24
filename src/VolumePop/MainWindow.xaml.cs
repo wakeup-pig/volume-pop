@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private readonly Action<MMDevice?, bool?, double?>? _outputSync;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _peakTimer;
+    private readonly PeakPoller _peakPoller = new();
     private readonly VolumeOsdWindow _osd = new();
     private readonly DeviceToastWindow _deviceToast = new();
     private DispatcherTimer? _deviceToastTimer;
@@ -68,6 +69,9 @@ public partial class MainWindow : Window
     private int _sizeGen;
     private double _settingsHeight = -1;
     private double _mainHeight = -1;
+    private int _settingsTab = -1;
+    private bool _pageSwitching;
+    private const double PeakPollMs = 33;
     private FrameworkElement? _menuAnchor;
     private string? _lastSpkName, _lastMicName, _lastSpkTip, _lastMicTip;
     private bool? _lastSpkMuted, _lastMicMuted;
@@ -116,15 +120,16 @@ public partial class MainWindow : Window
         public bool Dragging { get; set; }
         public bool Applied { get; set; }
         public bool? MutedVisual { get; set; }
-        // Live output meter drawn over the slider track while the app is producing sound.
-        public required Border PeakLeft { get; init; }
-        public required Border PeakRight { get; init; }
-        public required Border PeakHead { get; init; }
+        // Live output meter drawn over the slider track while the app is producing sound:
+        // each side is a soft halo + luminous core segment (no bright head / dot).
+        public required FrameworkElement PeakLeft { get; init; }
+        public required FrameworkElement PeakRight { get; init; }
         public double Peak { get; set; }
         public double PeakLeftW { get; set; } = -1;
         public double PeakRightW { get; set; } = -1;
         public double PeakRightX { get; set; } = -1;
-        public double PeakHeadX { get; set; } = -1;
+        public double PeakOpacity { get; set; } = -1;
+        public int QuietTicks { get; set; }
     }
 
     public MainWindow(SettingsService settings, AudioService audio, Action<MMDevice?, bool?, double?>? outputSync = null)
@@ -135,9 +140,17 @@ public partial class MainWindow : Window
         InitializeComponent();
         // Create the layered window up front so the first open doesn't pay the HWND cost.
         try { new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle(); } catch { }
-        _peakTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(40) };
+        _peakTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(PeakPollMs) };
         _peakTimer.Tick += (_, _) => UpdatePeaks();
         _osd.VisibleChanged += () => OsdVisibilityChanged?.Invoke();
+
+        // Each settings pane gets its own slide transform (tab switch = fade + 8 px slide inside a
+        // fixed-height box; the card itself never resizes).
+        GeneralPane.RenderTransform = new TranslateTransform();
+        TrayPane.RenderTransform = new TranslateTransform();
+        NotifyPane.RenderTransform = new TranslateTransform();
+        KeysPane.RenderTransform = new TranslateTransform();
+        _settingsHeight = PageChrome() + PageHeight(SettingsPanel);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
@@ -323,7 +336,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>How far the card must travel to sit completely below the window's bottom edge.</summary>
-    private double SlideDistance() => Math.Max(ActualHeight, 1) + SlideExtra;
+    private double SlideDistance() => Math.Max(Stage.Height, 1) + SlideExtra;
 
     public void ShowNearTray(bool showSettings = false)
     {
@@ -347,17 +360,16 @@ public partial class MainWindow : Window
 
         if (!wasVisible)
         {
-            // The window always sits at its final spot (bottom edge on the taskbar's top edge).
-            // The whole card starts translated a full height below that edge and rises while the
-            // window clips it, so the entire panel appears to slide up from the taskbar.
+            // The window always sits at its final spot (bottom edge on the taskbar's top edge) and
+            // is already tall enough for both pages. The card starts translated a full stage height
+            // below that edge and rises while the window clips it.
             BeginAnimation(OpacityProperty, null);
             Opacity = 0;
-            Left = SystemParameters.WorkArea.Right - Width;
             CardSlide.Y = 3000;
+            Reposition();
             Show();
             UpdateLayout();
-            double start = SlideDistance();
-            CardSlide.Y = start;
+            CardSlide.Y = SlideDistance();
             Reposition();
         }
         else
@@ -397,8 +409,8 @@ public partial class MainWindow : Window
         BeginAnimation(OpacityProperty, fade);
 
         _timer.Start();
-        if (_settingsShown) _peakTimer.Stop();
-        else _peakTimer.Start();
+        if (_settingsShown) StopPeakLoop();
+        else StartPeakLoop();
     }
 
     public void ToggleFromTray()
@@ -431,7 +443,7 @@ public partial class MainWindow : Window
             {
                 double v = Math.Clamp(volumePercent, 0.0, 100.0);
                 if (Math.Abs(SpkSlider.Value - v) > 0.01) SpkSlider.Value = v;
-                string pct = $"{(int)Math.Round(v)}%";
+                string pct = $"{(int)Math.Round(v)}";
                 if (SpkPct.Text != pct) SpkPct.Text = pct;
             }
             finally { _loading = false; }
@@ -480,6 +492,9 @@ public partial class MainWindow : Window
                 break;
             case TrayMiddleAction.NextOutput:
                 SwitchToNextOutput();
+                break;
+            case TrayMiddleAction.NextInput:
+                SwitchToNextInput();
                 break;
             default:
                 break;
@@ -590,6 +605,7 @@ public partial class MainWindow : Window
         {
             // already hidden / hiding, just make sure the timer is idle
             _timer.Stop();
+            StopPeakLoop();
             return;
         }
 
@@ -598,14 +614,21 @@ public partial class MainWindow : Window
         CloseDeviceMenu(animate: false);
         HideConfirm();
         _sizeGen++;
+        _pageGen++;
+        _pageSwitching = false;
         _timer.Stop();
-        _peakTimer.Stop();
+        StopPeakLoop();
 
         if (!IsVisible || _closing)
             return;
 
         _closing = true;
         int gen = ++_animGen;
+
+        // Finish any running height animation at its current value so the slide-down is smooth.
+        double stageNow = Stage.ActualHeight > 0 ? Stage.ActualHeight : Stage.Height;
+        Stage.BeginAnimation(HeightProperty, null);
+        Stage.Height = stageNow;
 
         // Slide the whole card down behind the taskbar's top edge while it dissolves, so the
         // dismissal reads as one soft motion instead of a long hard slide.
@@ -644,7 +667,7 @@ public partial class MainWindow : Window
         CardSlide.Y = 0;
         BeginAnimation(OpacityProperty, null);
         Opacity = 1;
-        _peakTimer.Stop();
+        StopPeakLoop();
         Hide();
 
         // give the memory back to Windows while living quietly in the tray
@@ -668,8 +691,8 @@ public partial class MainWindow : Window
     private void Reposition()
     {
         var wa = SystemParameters.WorkArea;
-        Left = wa.Right - ActualWidth;
-        Top = wa.Bottom - ActualHeight;
+        Left = wa.Right - Width;
+        Top = wa.Bottom - Height;
     }
 
     /* ================= refresh loop ================= */
@@ -712,7 +735,7 @@ public partial class MainWindow : Window
                     if (v.HasValue)
                     {
                         if (Math.Abs(SpkSlider.Value - v.Value) > 0.05) SpkSlider.Value = v.Value;
-                        string pct = $"{(int)Math.Round(v.Value)}%";
+                        string pct = $"{(int)Math.Round(v.Value)}";
                         if (SpkPct.Text != pct) SpkPct.Text = pct;
                     }
                 }
@@ -740,7 +763,7 @@ public partial class MainWindow : Window
                     if (v.HasValue)
                     {
                         if (Math.Abs(MicSlider.Value - v.Value) > 0.05) MicSlider.Value = v.Value;
-                        string pct = $"{(int)Math.Round(v.Value)}%";
+                        string pct = $"{(int)Math.Round(v.Value)}";
                         if (MicPct.Text != pct) MicPct.Text = pct;
                     }
                 }
@@ -760,8 +783,8 @@ public partial class MainWindow : Window
             if (rowsChanged)
             {
                 if (_settingsShown) _mainHeight = -1; // rows changed off-screen: re-measure on return
-                else if (IsVisible && !_closing && SizeToContent == SizeToContent.Height &&
-                         ConfirmLayer.Visibility != Visibility.Visible)
+                else if (_pageSwitching) _mainHeight = -1; // a row change mid-transition: settle afterwards
+                else if (IsVisible && !_closing && ConfirmLayer.Visibility != Visibility.Visible)
                     GlideToContentHeight();
             }
         }
@@ -792,6 +815,13 @@ public partial class MainWindow : Window
     private bool RefreshSessions(MMDevice outDev, string? outId, bool force)
     {
         var sessions = _audio.GetSessions(outDev, !_settings.Current.HideSystemSounds, _settings.Current.HideWallpaper, Environment.ProcessId);
+        var pidMap = new Dictionary<int, string>();
+        foreach (var si in sessions)
+        {
+            if (si.IsSystem) continue;
+            foreach (int pid in si.Pids) pidMap[pid] = si.Key;
+        }
+        _peakPoller.SetPidMap(pidMap);
         var map = outId != null ? _settings.MapFor(outId) : null;
         bool changed = false;
         bool layoutChanged = false;
@@ -863,7 +893,7 @@ public partial class MainWindow : Window
                 {
                     double v = cur.Value * 100.0;
                     if (Math.Abs(row.Slider.Value - v) > 0.05) row.Slider.Value = v;
-                    string pct = $"{(int)Math.Round(v)}%";
+                    string pct = $"{(int)Math.Round(v)}";
                     if (row.Pct.Text != pct) row.Pct.Text = pct;
                 }
             }
@@ -919,18 +949,20 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Animates the window between its current height and the height its content now needs, keeping
-    /// the bottom edge on the taskbar (used when rows appear / disappear after a device switch).
+    /// Animates the card stage between its current height and the height the main page now needs
+    /// (rows appear / disappear after an app starts or exits). The window itself is only grown
+    /// (transparent area) before the animation, never resized per frame.
     /// </summary>
     private void GlideToContentHeight()
     {
-        double from = ActualHeight;
-        double to = PageChrome() + PageHeight(MainPanel);
+        double to = MainPageTotalHeight();
+        _mainHeight = to;
+        double from = Stage.ActualHeight;
         if (Math.Abs(to - from) < 0.6) return;
         int gen = ++_sizeGen;
-        SizeToContent = SizeToContent.Manual;
-        BeginAnimation(HeightProperty, null);
-        Height = from;
+        EnsureWindowForStage(Math.Max(from, to));
+        Stage.BeginAnimation(HeightProperty, null);
+        Stage.Height = from;
         var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(230))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -938,16 +970,40 @@ public partial class MainWindow : Window
         anim.Completed += (_, _) =>
         {
             if (gen != _sizeGen) return;
-            BeginAnimation(HeightProperty, null);
-            Height = to;
-            SizeToContent = SizeToContent.Height;
+            Stage.BeginAnimation(HeightProperty, null);
+            Stage.Height = to;
+            SettleWindowHeight();
         };
-        BeginAnimation(HeightProperty, anim);
+        Stage.BeginAnimation(HeightProperty, anim);
+    }
+
+    /// <summary>Starts the background meter reader + the lightweight UI interpolation timer.</summary>
+    private void StartPeakLoop()
+    {
+        if (_settingsShown || _closing) return;
+        _peakPoller.Start();
+        if (!_peakTimer.IsEnabled) _peakTimer.Start();
+    }
+
+    private void StopPeakLoop()
+    {
+        if (_peakTimer.IsEnabled) _peakTimer.Stop();
+        _peakPoller.Stop();
+        foreach (var row in _rows.Values)
+        {
+            row.QuietTicks = 0;
+            if (row.Peak != 0)
+            {
+                row.Peak = 0;
+                ApplyPeak(row);
+            }
+        }
     }
 
     /// <summary>
-    /// Polls each app's live peak level and advances the little meter bar on its slider: the bar
-    /// jumps forward the moment the app makes sound, then glides back with a quick decay.
+    /// UI-side peak interpolation only (no COM here): reads the snapshot published by the background
+    /// poller, applies a soft instant attack, a gentle musical decay, and a fast fade-out once the
+    /// app goes silent (pause / mute / exit) so the light band disappears without a noticeable lag.
     /// </summary>
     private void UpdatePeaks()
     {
@@ -957,36 +1013,28 @@ public partial class MainWindow : Window
             double target = 0;
             if (row.MutedVisual != true)
             {
-                // Peak of every session grouped under this app: Edge (and other Chromium apps) can
-                // play audio from another session than the one chosen as the row's primary, which
-                // made the band stay still while music was playing.
-                float rawMax = 0;
-                bool any = false;
-                var controls = row.Controls;
-                if (controls.Count > 0)
-                {
-                    for (int i = 0; i < controls.Count; i++)
-                    {
-                        float? raw = AudioService.TryGetPeak(controls[i]);
-                        if (!raw.HasValue) continue;
-                        any = true;
-                        if (raw.Value > rawMax) rawMax = raw.Value;
-                    }
-                }
-                else
-                {
-                    float? raw = AudioService.TryGetPeak(row.Session);
-                    if (raw.HasValue) { any = true; rawMax = raw.Value; }
-                }
-                // MasterPeakValue stays small for most music / speech; the lift makes the band
-                // clearly visible in both themes without sweeping past the track ends.
-                if (any && rawMax > 0.0015f)
-                    target = Math.Min(0.92, Math.Pow(rawMax, 0.62) * 1.15);
+                float raw = _peakPoller.PeakFor(row.Key);
+                if (raw > 0.0012f)
+                    target = Math.Min(0.92, Math.Pow(raw, 0.60) * 1.22);
             }
             double p = row.Peak;
-            if (target >= p) p = target;          // instant attack
-            else p = Math.Max(target, p - 0.034); // soft decay (~1.1 s from full to silence)
-            if (p < 0.03) p = 0;
+            if (target > 0) row.QuietTicks = 0;
+            if (target >= p)
+            {
+                p += (target - p) * 0.68;             // soft instant attack
+            }
+            else if (target <= 0)
+            {
+                row.QuietTicks++;
+                if (row.QuietTicks >= 1) p *= 0.52;   // paused / silent: fades out within ~200 ms
+                else p = Math.Max(0, p - 0.04);
+            }
+            else
+            {
+                p = Math.Max(target, p - 0.040);      // musical decay between beats
+            }
+            if (p < 0.02) { p = 0; row.QuietTicks = 0; }
+            if (Math.Abs(p - row.Peak) < 0.0004) continue;
             row.Peak = p;
             ApplyPeak(row);
         }
@@ -1005,13 +1053,22 @@ public partial class MainWindow : Window
         double travel = w - 18;
         if (travel <= 0) return;
         const double startX = 9;
-        double peakX = startX + p * travel;                    // leading edge of the live level
+        double peakX = startX + p * travel;
         double thumbX = startX + Math.Clamp(row.Slider.Value, 0, 100) / 100.0 * travel;
         double thumbL = thumbX - 9;
         double thumbR = thumbX + 9;
         double leftW = Math.Max(0, Math.Min(peakX, thumbL) - startX);
         double rightX = Math.Max(thumbR, startX);
         double rightW = Math.Max(0, peakX - rightX);
+
+        // Low levels glow a little softer, loud ones a touch brighter.
+        double op = 0.5 + 0.5 * Math.Min(1.0, p / 0.78);
+        if (Math.Abs(op - row.PeakOpacity) > 0.015)
+        {
+            row.PeakOpacity = op;
+            row.PeakLeft.Opacity = op;
+            row.PeakRight.Opacity = op;
+        }
 
         if (Math.Abs(leftW - row.PeakLeftW) > 0.4)
         {
@@ -1026,23 +1083,6 @@ public partial class MainWindow : Window
             row.PeakRight.Width = rightW;
             row.PeakRight.Margin = new Thickness(rightX, 0, 0, 0);
             row.PeakRight.Visibility = rightW > 0.5 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        // Bright leading head at the peak edge (hidden while it would sit under the thumb).
-        bool headShown = peakX > startX + 0.5 && (peakX < thumbL - 1.0 || peakX > thumbR + 1.0);
-        double headX = Math.Clamp(peakX - 1.5, startX - 1.5, startX + travel - 1.5);
-        if (headShown)
-        {
-            if (Math.Abs(headX - row.PeakHeadX) > 0.3)
-            {
-                row.PeakHeadX = headX;
-                row.PeakHead.Margin = new Thickness(headX, 0, 0, 0);
-            }
-            if (row.PeakHead.Visibility != Visibility.Visible) row.PeakHead.Visibility = Visibility.Visible;
-        }
-        else if (row.PeakHead.Visibility != Visibility.Collapsed)
-        {
-            row.PeakHead.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -1059,11 +1099,6 @@ public partial class MainWindow : Window
             row.PeakRightX = 0;
             row.PeakRight.Visibility = Visibility.Collapsed;
         }
-        if (row.PeakHead.Visibility != Visibility.Collapsed)
-        {
-            row.PeakHead.Visibility = Visibility.Collapsed;
-            row.PeakHeadX = -1;
-        }
     }
 
     private bool ClearRows()
@@ -1072,6 +1107,7 @@ public partial class MainWindow : Window
         AppList.Children.Clear();
         _rows.Clear();
         _order.Clear();
+        _peakPoller.SetPidMap(new Dictionary<int, string>());
         return had;
     }
 
@@ -1091,6 +1127,38 @@ public partial class MainWindow : Window
     {
         "#2C63E8", "#1DB954", "#0F7B8A", "#8B5CF6", "#D9468F", "#E07B39", "#3B82F6", "#0E9F6E"
     };
+
+    /// <summary>One side of the live band: wide faint halo + narrower luminous core.</summary>
+    private static Grid MakePeakSegment()
+    {
+        var seg = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Height = 12,
+            Width = 0,
+            Visibility = Visibility.Collapsed
+        };
+        var glow = new Border
+        {
+            Height = 11,
+            CornerRadius = new CornerRadius(5.5),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        glow.SetResourceReference(Border.BackgroundProperty, "LivePeakGlowBrush");
+        var core = new Border
+        {
+            Height = 5,
+            CornerRadius = new CornerRadius(2.5),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        core.SetResourceReference(Border.BackgroundProperty, "LivePeakBrush");
+        seg.Children.Add(glow);
+        seg.Children.Add(core);
+        return seg;
+    }
 
     private AppRow CreateRow(SessionInfo s)
     {
@@ -1214,49 +1282,20 @@ public partial class MainWindow : Window
         Grid.SetColumn(slider, 1);
         root.Children.Add(slider);
 
-        // Live output meter: a tinted band over the track that jumps forward when the app is
-        // producing sound (with a bright leading head that makes the motion obvious), split around
-        // the thumb so it never covers the knob.
+        // Live output light band: a soft translucent halo + luminous core segment that follows
+        // the app's output level, split around the thumb so it never covers the knob. No bright
+        // head / dot — the tip simply fades into the halo.
         var peakLayer = new Grid
         {
             Margin = new Thickness(14, 0, 14, 0),
-            Height = 4,
+            Height = 12,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false
         };
-        var peakLeft = new Border
-        {
-            Height = 5,
-            CornerRadius = new CornerRadius(2.5),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Width = 0,
-            Visibility = Visibility.Collapsed
-        };
-        var peakRight = new Border
-        {
-            Height = 5,
-            CornerRadius = new CornerRadius(2.5),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Width = 0,
-            Visibility = Visibility.Collapsed
-        };
-        var peakHead = new Border
-        {
-            Width = 3,
-            Height = 9,
-            CornerRadius = new CornerRadius(1.5),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
-        peakLeft.SetResourceReference(Border.BackgroundProperty, "LivePeakBrush");
-        peakRight.SetResourceReference(Border.BackgroundProperty, "LivePeakBrush");
-        peakHead.SetResourceReference(Border.BackgroundProperty, "LivePeakHeadBrush");
+        var peakLeft = MakePeakSegment();
+        var peakRight = MakePeakSegment();
         peakLayer.Children.Add(peakLeft);
         peakLayer.Children.Add(peakRight);
-        peakLayer.Children.Add(peakHead);
         Grid.SetColumn(peakLayer, 1);
         root.Children.Add(peakLayer);
 
@@ -1285,7 +1324,6 @@ public partial class MainWindow : Window
             Pct = pct,
             PeakLeft = peakLeft,
             PeakRight = peakRight,
-            PeakHead = peakHead,
             Session = s.Control,
             Controls = s.Controls
         };
@@ -1294,7 +1332,7 @@ public partial class MainWindow : Window
         slider.ValueChanged += (_, e) =>
         {
             if (_loading) return;
-            pct.Text = $"{(int)Math.Round(e.NewValue)}%";
+            pct.Text = $"{(int)Math.Round(e.NewValue)}";
             ApplyAppVolume(row);
         };
         WireSliderDrag(slider, dragging => row.Dragging = dragging);
@@ -1434,7 +1472,7 @@ public partial class MainWindow : Window
     private void SpkSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loading || SpkPct is null) return;
-        SpkPct.Text = $"{(int)Math.Round(e.NewValue)}%";
+        SpkPct.Text = $"{(int)Math.Round(e.NewValue)}";
         var dev = _audio.DefaultOutput();
         _audio.SetVolume(dev, e.NewValue);
     }
@@ -1442,7 +1480,7 @@ public partial class MainWindow : Window
     private void MicSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loading || MicPct is null) return;
-        MicPct.Text = $"{(int)Math.Round(e.NewValue)}%";
+        MicPct.Text = $"{(int)Math.Round(e.NewValue)}";
         var dev = _audio.DefaultInput();
         _audio.SetVolume(dev, e.NewValue);
     }
@@ -1760,26 +1798,30 @@ public partial class MainWindow : Window
         _sizeGen++;
         _settingsShown = settings;
         _hotkeyCapture = 0;
+        _pageSwitching = false;
+        StopPeakLoop();
         HideConfirm();
         if (settings) LoadSettingsUi();
 
-        BeginAnimation(HeightProperty, null);
-        if (SizeToContent != SizeToContent.Height) SizeToContent = SizeToContent.Height;
+        Stage.BeginAnimation(HeightProperty, null);
+        double target = settings ? SettingsTotalHeight() : MainPageTotalHeight();
+        if (!settings) _mainHeight = target;
+        Stage.Height = target;
+        EnsureWindowForStage(target);
 
         MainPanel.BeginAnimation(OpacityProperty, null);
         MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
         SettingsPanel.BeginAnimation(OpacityProperty, null);
         SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
-
         MainPanel.Opacity = 1;
         MainSlide.X = 0;
         SettingsPanel.Opacity = settings ? 1 : 0;
         SettingsSlide.X = 0;
-
         MainPanel.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         SettingsPanel.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         Panel.SetZIndex(MainPanel, settings ? 0 : 1);
         Panel.SetZIndex(SettingsPanel, settings ? 1 : 0);
+        Reposition();
     }
 
     /// <summary>Vertical window chrome around the page content (card margins + bottom padding).</summary>
@@ -1789,78 +1831,156 @@ public partial class MainWindow : Window
     /// <summary>
     /// Unclamped desired height of a page. Layout reports DesiredSize capped by the window's current
     /// height — which is exactly wrong when a short page grows into the taller settings page, so the
-    /// page is measured against infinite height here.
+    /// page is measured against infinite height here (temporarily visible if it is collapsed).
     /// </summary>
     private double PageHeight(FrameworkElement page)
     {
-        double availW = Math.Max(1,
-            Width - Card.Margin.Left - Card.Margin.Right - Card.BorderThickness.Left - Card.BorderThickness.Right
-            - Card.Padding.Left - Card.Padding.Right);
-        page.Measure(new Size(availW, double.PositiveInfinity));
-        double h = page.DesiredSize.Height;
-        page.InvalidateMeasure();
-        return h;
+        var vis = page.Visibility;
+        if (vis != Visibility.Visible) page.Visibility = Visibility.Visible;
+        try
+        {
+            double availW = Math.Max(1,
+                Width - Card.Margin.Left - Card.Margin.Right - Card.BorderThickness.Left - Card.BorderThickness.Right
+                - Card.Padding.Left - Card.Padding.Right);
+            page.Measure(new Size(availW, double.PositiveInfinity));
+            double h = page.DesiredSize.Height;
+            page.InvalidateMeasure();
+            return h;
+        }
+        finally
+        {
+            if (vis != Visibility.Visible) page.Visibility = vis;
+        }
+    }
+
+    /// <summary>Total window height needed by the settings page (fixed: nav + locked pane area).</summary>
+    private double SettingsTotalHeight()
+    {
+        if (_settingsHeight <= 0) _settingsHeight = PageChrome() + PageHeight(SettingsPanel);
+        return _settingsHeight;
+    }
+
+    private double MainPageTotalHeight() => PageChrome() + PageHeight(MainPanel);
+
+    /// <summary>
+    /// The window always stays tall enough for the settings page (and for the page being animated
+    /// to). Growing the layered window happens BEFORE an animation starts, never per frame; the
+    /// extra area above the card is fully transparent (click-through).
+    /// </summary>
+    private void EnsureWindowForStage(double stageHeight)
+    {
+        double want = Math.Ceiling(Math.Max(stageHeight, SettingsTotalHeight()));
+        if (want > Height + 0.5)
+        {
+            Height = want;
+            Reposition();
+        }
+    }
+
+    /// <summary>After a transition has settled, trim transparent space above the card.</summary>
+    private void SettleWindowHeight()
+    {
+        double stage = Stage.Height;
+        if (double.IsNaN(stage)) stage = Stage.ActualHeight;
+        double want = Math.Ceiling(Math.Max(stage, SettingsTotalHeight()));
+        if (Math.Abs(Height - want) > 0.5)
+        {
+            Height = want;
+            Reposition();
+        }
     }
 
     /// <summary>
-    /// Page change: the outgoing page slides out and fades quickly, then the incoming page slides in
-    /// on the now-empty card while the window height glides between the two heights. Keeping the two
-    /// pages almost sequential prevents their rows (which have different heights) from overlapping
-    /// into a garbled flash when going back to a taller main page.
+    /// Page change: the card stage (a child inside a fixed-size layered window) glides between the
+    /// two heights while the old page fades out first and the new one slides/fades in a beat later
+    /// (Fluent-style fade-through). No per-frame window resizing, no full-size sliding panels, no
+    /// empty frame: the card background stays opaque the whole time.
     /// </summary>
-    private void AnimatePageChange(int gen, bool toSettings, double h0, double targetHeight)
+    private void AnimatePageChange(int gen, bool toSettings, double targetHeight)
     {
         var outgoing = toSettings ? MainPanel : SettingsPanel;
         var outgoingSlide = toSettings ? MainSlide : SettingsSlide;
         var incoming = toSettings ? SettingsPanel : MainPanel;
         var incomingSlide = toSettings ? SettingsSlide : MainSlide;
 
-        // Incoming page slides over the outgoing one on its own opaque card-coloured surface, like
-        // the native Windows page transition: no cross-fade ghost and never an empty frame.
+        _pageSwitching = true;
+        StopPeakLoop();
+        HideConfirm();
+
         Panel.SetZIndex(incoming, 2);
         Panel.SetZIndex(outgoing, 1);
 
-        double outX = toSettings ? -16 : 16;
-        double inX = toSettings ? 38 : -38;
+        double from = Stage.ActualHeight > 0 ? Stage.ActualHeight : Stage.Height;
 
         outgoing.BeginAnimation(OpacityProperty, null);
         outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        outgoing.Visibility = Visibility.Visible;
         outgoing.Opacity = 1;
         outgoingSlide.X = 0;
-        outgoing.Visibility = Visibility.Visible;
 
+        double inX = toSettings ? 22 : -22;
+        double outX = toSettings ? -14 : 14;
         incoming.BeginAnimation(OpacityProperty, null);
         incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
-        incoming.Opacity = 1;
-        incomingSlide.X = inX;
         incoming.Visibility = Visibility.Visible;
+        incoming.Opacity = 0;
+        incomingSlide.X = inX;
 
-        var outSlide = new DoubleAnimation(0, outX, TimeSpan.FromMilliseconds(280))
+        // outgoing: quick soft fade with a tiny drift in the travel direction
+        var outFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(115))
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         };
-        var inSlide = new DoubleAnimation(inX, 0, TimeSpan.FromMilliseconds(toSettings ? 290 : 270))
+        var outSlide = new DoubleAnimation(0, outX, TimeSpan.FromMilliseconds(200))
         {
-            EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        outgoingSlide.BeginAnimation(TranslateTransform.XProperty, outSlide);
-        incomingSlide.BeginAnimation(TranslateTransform.XProperty, inSlide);
-
-        // Window height glides in manual mode (bottom edge stays on the taskbar), then hands back
-        // to SizeToContent once the pages are settled.
-        var heightAnim = new DoubleAnimation(h0, targetHeight, toSettings ? PageHeightDuration : PageHeightBackDuration)
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
-        };
-        heightAnim.Completed += (_, _) =>
+        outFade.Completed += (_, _) =>
         {
             if (gen != _pageGen) return;
             outgoing.BeginAnimation(OpacityProperty, null);
             outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            outgoing.Visibility = Visibility.Collapsed;
             outgoing.Opacity = 1;
             outgoingSlide.X = 0;
-            outgoing.Visibility = Visibility.Collapsed;
-            Panel.SetZIndex(outgoing, 0);
+        };
+        outgoing.BeginAnimation(OpacityProperty, outFade);
+        outgoingSlide.BeginAnimation(TranslateTransform.XProperty, outSlide);
+
+        // incoming: delayed fade + short slide inside the clipping card
+        int inMs = toSettings ? 300 : 280;
+        var inFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(230))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(55),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var inSlide = new DoubleAnimation(inX, 0, TimeSpan.FromMilliseconds(inMs))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(35),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        incoming.BeginAnimation(OpacityProperty, inFade);
+        incomingSlide.BeginAnimation(TranslateTransform.XProperty, inSlide);
+
+        // Stage height glide: grow the window first if the target needs more room, then animate only
+        // the inner stage (layout of a handful of elements, no layered-window resize per frame).
+        EnsureWindowForStage(Math.Max(from, targetHeight));
+        Stage.BeginAnimation(HeightProperty, null);
+        Stage.Height = from;
+        double dur = toSettings ? 300 : 290;
+        var heightAnim = new DoubleAnimation(from, targetHeight, TimeSpan.FromMilliseconds(dur))
+        {
+            // front-loaded glide: the card reaches close to its new height early (no long
+            // clipped bottom edge on the incoming page), then settles softly.
+            EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut }
+        };
+        bool finished = false;
+        void Finish()
+        {
+            if (finished || gen != _pageGen) return;
+            finished = true;
+            Stage.BeginAnimation(HeightProperty, null);
+            Stage.Height = targetHeight;
 
             incoming.BeginAnimation(OpacityProperty, null);
             incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
@@ -1868,15 +1988,33 @@ public partial class MainWindow : Window
             incomingSlide.X = 0;
             incoming.Visibility = Visibility.Visible;
             Panel.SetZIndex(incoming, 1);
+            Panel.SetZIndex(outgoing, 0);
 
-            BeginAnimation(HeightProperty, null);
-            Height = targetHeight;
-            SizeToContent = SizeToContent.Height;
+            outgoing.BeginAnimation(OpacityProperty, null);
+            outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
+            outgoing.Opacity = 1;
+            outgoingSlide.X = 0;
+            outgoing.Visibility = Visibility.Collapsed;
 
-            // Live level polling only resumes once the transition has settled.
-            if (!toSettings && !_closing && !_settingsShown && IsVisible) _peakTimer.Start();
-        };
-        BeginAnimation(HeightProperty, heightAnim);
+            _pageSwitching = false;
+            SettleWindowHeight();
+
+            if (toSettings)
+            {
+                StopPeakLoop();
+            }
+            else
+            {
+                StartPeakLoop();
+                if (_mainHeight <= 0)
+                {
+                    _mainHeight = MainPageTotalHeight();
+                    if (Math.Abs(Stage.Height - _mainHeight) > 0.6) GlideToContentHeight();
+                }
+            }
+        }
+        heightAnim.Completed += (_, _) => Finish();
+        Stage.BeginAnimation(HeightProperty, heightAnim);
     }
 
     private void OpenSettings()
@@ -1886,23 +2024,13 @@ public partial class MainWindow : Window
         CloseDeviceMenu(animate: false);
         _hotkeyCapture = 0;
         _settingsShown = true;
-        _peakTimer.Stop();
+        StopPeakLoop();
         LoadSettingsUi();
         int gen = ++_pageGen;
         _sizeGen++;
-
-        double h0 = ActualHeight;
-        _mainHeight = h0; // remembered for the way back, so returning needs no re-measure
-
-        BeginAnimation(HeightProperty, null);
-        SizeToContent = SizeToContent.Manual;
-        Height = h0;
-        // The settings page has a fixed layout: measure it once, not on every toggle. It must be
-        // Visible while measured (a collapsed element reports zero height).
-        if (SettingsPanel.Visibility != Visibility.Visible) SettingsPanel.Visibility = Visibility.Visible;
-        if (_settingsHeight <= 0) _settingsHeight = PageChrome() + PageHeight(SettingsPanel);
-
-        AnimatePageChange(gen, toSettings: true, h0, _settingsHeight);
+        double target = SettingsTotalHeight();
+        EnsureWindowForStage(target);
+        AnimatePageChange(gen, toSettings: true, target);
     }
 
     private void CloseSettings()
@@ -1914,20 +2042,10 @@ public partial class MainWindow : Window
         _settingsShown = false;
         int gen = ++_pageGen;
         _sizeGen++;
-
-        double h0 = ActualHeight;
-        double chrome = PageChrome();
-
-        // The main page normally needs no measuring (its height was saved when leaving it); only
-        // re-measure if the app rows changed in the meantime.
-        double target = _mainHeight > 0 ? _mainHeight : chrome + PageHeight(MainPanel);
-        if (_mainHeight <= 0) _mainHeight = target;
-
-        BeginAnimation(HeightProperty, null);
-        SizeToContent = SizeToContent.Manual;
-        Height = h0;
-
-        AnimatePageChange(gen, toSettings: false, h0, target);
+        double target = _mainHeight > 0 ? _mainHeight : MainPageTotalHeight();
+        _mainHeight = target;
+        EnsureWindowForStage(target);
+        AnimatePageChange(gen, toSettings: false, target);
     }
 
     private void LoadSettingsUi()
@@ -1947,11 +2065,124 @@ public partial class MainWindow : Window
         Step5.IsChecked = step == 5;
 
         var action = _settings.Current.TrayMiddleClick;
-        MiddleMuteItem.IsChecked = action != TrayMiddleAction.NextOutput;
+        MiddleMuteItem.IsChecked = action == TrayMiddleAction.ToggleMute;
         MiddleNextItem.IsChecked = action == TrayMiddleAction.NextOutput;
+        MiddleNextInputItem.IsChecked = action == TrayMiddleAction.NextInput;
         _hotkeyCapture = 0;
         UpdateHotkeyTexts();
+
+        // Every open starts on the 通用 tab (no animation; the pane area height is fixed anyway).
+        GeneralNav.IsChecked = true;
         _loadingSettings = false;
+        SnapSettingsTab(0);
+    }
+
+    /* ================= settings nav (horizontal icon tabs, fixed height) ================= */
+
+    private void SettingsNav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        if (sender is RadioButton rb && int.TryParse(rb.Tag?.ToString(), out int idx))
+            SelectSettingsTab(idx, animate: true);
+    }
+
+    private void SnapSettingsTab(int idx)
+    {
+        _settingsTab = idx;
+        var panes = new FrameworkElement[] { GeneralPane, TrayPane, NotifyPane, KeysPane };
+        for (int i = 0; i < panes.Length; i++)
+        {
+            var p = panes[i];
+            var tt = p.RenderTransform as TranslateTransform;
+            p.BeginAnimation(OpacityProperty, null);
+            tt?.BeginAnimation(TranslateTransform.XProperty, null);
+            if (i == idx)
+            {
+                p.Visibility = Visibility.Visible;
+                p.Opacity = 1;
+                if (tt != null) tt.X = 0;
+            }
+            else
+            {
+                p.Visibility = Visibility.Collapsed;
+                p.Opacity = 0;
+                if (tt != null) tt.X = 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Switches the settings pane inside the fixed-height pane area: the card never changes height,
+    /// the new pane just fades in with an 10 px slide (old pane collapses immediately, card colour
+    /// behind it so there is no empty frame).
+    /// </summary>
+    private void SelectSettingsTab(int idx, bool animate)
+    {
+        if (idx < 0 || idx > 3) return;
+        if (idx == _settingsTab)
+        {
+            if (!animate) SnapSettingsTab(idx);
+            return;
+        }
+        if (_hotkeyCapture != 0)
+        {
+            _hotkeyCapture = 0;
+            UpdateHotkeyTexts();
+        }
+        HideConfirm();
+        _settingsTab = idx;
+
+        var panes = new FrameworkElement[] { GeneralPane, TrayPane, NotifyPane, KeysPane };
+        for (int i = 0; i < panes.Length; i++)
+        {
+            var p = panes[i];
+            var tt = p.RenderTransform as TranslateTransform;
+            p.BeginAnimation(OpacityProperty, null);
+            tt?.BeginAnimation(TranslateTransform.XProperty, null);
+            if (i == idx)
+            {
+                p.Visibility = Visibility.Visible;
+                if (animate)
+                {
+                    p.Opacity = 0;
+                    if (tt != null) tt.X = 10;
+                    p.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    });
+                    tt?.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(250))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    });
+                }
+                else
+                {
+                    p.Opacity = 1;
+                    if (tt != null) tt.X = 0;
+                }
+            }
+            else
+            {
+                p.Visibility = Visibility.Collapsed;
+                p.Opacity = 0;
+                if (tt != null) tt.X = 0;
+            }
+        }
+    }
+
+    /// <summary>Right-click on a hotkey box resets it to 未设置 immediately (no confirmation).</summary>
+    private void HotkeyBox_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!_settingsShown) return;
+        e.Handled = true;
+        int which = ReferenceEquals(sender, InputHotkeyBox) ? 2 : 1;
+        if (_hotkeyCapture == which)
+        {
+            _hotkeyCapture = 0;
+            UpdateHotkeyTexts();
+        }
+        bool has = which == 1 ? _settings.Current.OutputHotkey != null : _settings.Current.InputHotkey != null;
+        if (has) SaveHotkey(which, null);
     }
 
     /* ================= hotkeys (switch output / input device) ================= */
