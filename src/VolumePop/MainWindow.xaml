@@ -32,7 +32,7 @@
       </Grid.RenderTransform>
       <local:NineSliceShadow/>
       <!-- ============ card ============ -->
-      <Border x:Name="Card" Margin="24" Background="{DynamicResource CardBrush}" CornerRadius="9" Padding="0,0,0,2">
+      <Border x:Name="Card" Margin="24,24,24,12" Background="{DynamicResource CardBrush}" CornerRadius="9" Padding="0,0,0,2">
 
       <Grid ClipToBounds="True">
         <!-- ============ main panel ============ -->

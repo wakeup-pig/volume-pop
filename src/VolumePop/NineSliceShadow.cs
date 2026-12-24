@@ -13,8 +13,10 @@ public sealed class NineSliceShadow : FrameworkElement
 {
     private const double Src = 128;
     private const double Slice = 40;
-    private const double Pad = 24;       // native-like two-layer shadow baked into shadow9.png
-    private const double CardMargin = 24; // matches Card.Margin in MainWindow.xaml
+    private const double Pad = 24;           // native-like two-layer shadow baked into shadow9.png
+    private const double CardMarginX = 24;   // matches Card.Margin in MainWindow.xaml
+    private const double CardMarginTop = 24;
+    private const double CardMarginBottom = 12;
 
     private static readonly BitmapSource?[,]? Pieces = Load();
 
@@ -51,8 +53,8 @@ public sealed class NineSliceShadow : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (w < 4 || h < 4) return;
 
-        double cardX = CardMargin, cardY = CardMargin;
-        double cardW = w - CardMargin * 2, cardH = h - CardMargin * 2;
+        double cardX = CardMarginX, cardY = CardMarginTop;
+        double cardW = w - CardMarginX * 2, cardH = h - CardMarginTop - CardMarginBottom;
         if (cardW <= 0 || cardH <= 0) return;
 
         double tx = cardX - Pad, ty = cardY - Pad;

@@ -51,7 +51,9 @@ public partial class VolumeOsdWindow : Window
         _hideTimer.Stop();
 
         bool wasVisible = IsVisible;
-        bool animateIn = !wasVisible || Opacity < 0.99;
+        // Only the first appearance animates; subsequent wheel notches update the value in place
+        // so a rapid scroll never restarts the entrance animation and flickers.
+        bool animateIn = !wasVisible;
 
         double w = Width;
         double? screenX = anchorScreenX;
@@ -70,15 +72,14 @@ public partial class VolumeOsdWindow : Window
 
         if (!wasVisible)
         {
-            // Open off-screen enough that the final height can be measured first.
+            // Fixed window height: show directly at its final position, no post-measurement move.
             Opacity = 0;
             Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
             Slide.Y = 22;
-            Top = SystemParameters.WorkArea.Bottom - 80;
+            var wa = SystemParameters.WorkArea;
+            Top = Math.Round(wa.Bottom - Height - 2);
             Show();
             UpdateLayout();
-            var wa = SystemParameters.WorkArea;
-            Top = Math.Round(wa.Bottom - ActualHeight - 2);
             Fill.BeginAnimation(WidthProperty, null);
             Fill.Width = TrackBar.ActualWidth * percent / 100.0;
         }

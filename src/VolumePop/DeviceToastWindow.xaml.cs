@@ -60,11 +60,8 @@ public partial class DeviceToastWindow : Window
             Slide.BeginAnimation(TranslateTransform.YProperty, null);
             Slide.Y = 22;
             Left = Math.Round(left);
-            Top = wa.Bottom - 120;
+            Top = Math.Round(wa.Bottom - Height - 2);
             Show();
-            UpdateLayout();
-            Left = Math.Round(left);
-            Top = Math.Round(wa.Bottom - ActualHeight - 2);
 
             BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))
             {
@@ -78,7 +75,7 @@ public partial class DeviceToastWindow : Window
         else
         {
             Left = Math.Round(left);
-            Top = Math.Round(wa.Bottom - ActualHeight - 2);
+            Top = Math.Round(wa.Bottom - Height - 2);
         }
 
         _hideTimer.Interval = VisibleTime;

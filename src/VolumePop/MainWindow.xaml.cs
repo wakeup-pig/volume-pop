@@ -728,12 +728,12 @@ public partial class MainWindow : Window
 
     private void Reposition()
     {
-        // The native Win11 flyout sits 12 px above the taskbar. Our card has a 24 px bottom margin
-        // for its shadow, so the layered window extends 12 px into the (transparent, click-through)
-        // taskbar strip — leaving exactly 12 px between card and taskbar.
+        // The layered window's bottom edge sits exactly on the taskbar's top edge, so the card
+        // slides in/out above that line and never crosses over the taskbar. The card's own bottom
+        // margin is 12 px (native flyout gap), with the shadow drawn inside that margin.
         var wa = SystemParameters.WorkArea;
         Left = wa.Right - Width;
-        Top = wa.Bottom - Height + 12;
+        Top = wa.Bottom - Height;
     }
 
     /* ================= refresh loop ================= */
