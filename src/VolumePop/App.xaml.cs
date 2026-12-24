@@ -352,6 +352,11 @@ public partial class App : Application
         catch { _themeQueued = 0; }
     }
 
+    /// <summary>
+    /// True only when the click hits the opaque card itself. The layered window is taller than the
+    /// card (its upper area is transparent / click-through), so a window-rectangle check would treat
+    /// clicks on the blank desktop above the card as "inside" and force the deferred close path.
+    /// </summary>
     private bool IsInsideFlyout(int x, int y)
     {
         var w = _window;
@@ -359,18 +364,21 @@ public partial class App : Application
         try
         {
             var h = new WindowInteropHelper(w).Handle;
-            if (GetWindowRect(h, out var r))
-                return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+            var hit = WindowFromPoint(new NativePoint { X = x, Y = y });
+            if (hit == IntPtr.Zero) return false;
+            return GetAncestor(hit, 2 /* GA_ROOT */) == h;
         }
-        catch { }
-        return false;
+        catch { return false; }
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RECT { public int left, top, right, bottom; }
+    private struct NativePoint { public int X, Y; }
 
     [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    private static extern IntPtr WindowFromPoint(NativePoint pt);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
     protected override void OnExit(ExitEventArgs e)
     {
