@@ -31,8 +31,18 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _peakTimer;
     private readonly PeakPoller _peakPoller = new();
-    private readonly VolumeOsdWindow _osd = new();
-    private readonly DeviceToastWindow _deviceToast = new();
+    // Created on first use so logon only pays for the main flyout.
+    private VolumeOsdWindow? _osd;
+    private DeviceToastWindow? _deviceToast;
+    private VolumeOsdWindow Osd => _osd ??= CreateOsd();
+    private DeviceToastWindow DeviceToast => _deviceToast ??= new DeviceToastWindow();
+
+    private VolumeOsdWindow CreateOsd()
+    {
+        var w = new VolumeOsdWindow();
+        w.VisibleChanged += () => OsdVisibilityChanged?.Invoke();
+        return w;
+    }
     private DispatcherTimer? _deviceToastTimer;
     private bool _pendingOutChange, _pendingInChange;
     private long _suppressToastUntil;
@@ -53,7 +63,7 @@ public partial class MainWindow : Window
     public string? SpeakerMuteHotkey => _settings.Current.SpeakerMuteHotkey;
     public string? MicMuteHotkey => _settings.Current.MicMuteHotkey;
 
-    public bool OsdVisible => _osd.IsVisible;
+    public bool OsdVisible => _osd?.IsVisible == true;
 
     private readonly Dictionary<string, AppRow> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _order = new();
@@ -169,11 +179,8 @@ public partial class MainWindow : Window
         _audio = audio;
         _outputSync = outputSync;
         InitializeComponent();
-        // Create the layered window up front so the first open doesn't pay the HWND cost.
-        try { new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle(); } catch { }
         _peakTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(PeakPollMs) };
         _peakTimer.Tick += (_, _) => UpdatePeaks();
-        _osd.VisibleChanged += () => OsdVisibilityChanged?.Invoke();
 
         // Each settings pane gets its own slide transform (tab switch = fade + 8 px slide inside a
         // fixed-height box; the card itself never resizes).
@@ -181,7 +188,7 @@ public partial class MainWindow : Window
         TrayPane.RenderTransform = new TranslateTransform();
         NotifyPane.RenderTransform = new TranslateTransform();
         KeysPane.RenderTransform = new TranslateTransform();
-        _settingsHeight = PageChrome() + PageHeight(SettingsPanel);
+        // SettingsTotalHeight() measures lazily on first open instead of during logon.
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
@@ -376,7 +383,7 @@ public partial class MainWindow : Window
     {
         _deactivateTimer?.Stop();
         _trimTimer?.Stop();
-        _osd.CloseNow(); // big panel outranks the medium OSD
+        _osd?.CloseNow(); // big panel outranks the medium OSD
         if (!showSettings) HideDeviceToast(); // main page visible: no device-switch toast
         _sizeGen++;
         ThemeManager.Apply();
@@ -471,6 +478,20 @@ public partial class MainWindow : Window
         else ShowNearTray();
     }
 
+    /// <summary>Re-applies acrylic after a live light/dark theme switch while the flyout is open.</summary>
+    public void RefreshAcrylic()
+    {
+        if (!IsVisible) return;
+        double cardW = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
+        double cardH = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
+        double stageTop = Top + (Height - Stage.Height);
+        var rect = new Rect(Left + Card.Margin.Left, stageTop + Card.Margin.Top, cardW, cardH);
+        AcrylicHelper.Retint(Card, "card", rect, ThemeManager.IsDark);
+        if (DevicePopup.IsOpen) AcrylicHelper.Retint(MenuBorder, "card", rect, ThemeManager.IsDark);
+        _osd?.RetintAcrylic();
+        _deviceToast?.RetintAcrylic();
+    }
+
     /// <summary>Immediate dismissal for a real click outside the flyout and tray icon.</summary>
     public void CloseFromOutsideClick()
     {
@@ -514,7 +535,7 @@ public partial class MainWindow : Window
         // While the big panel is open the OSD stays hidden (the panel itself shows the value).
         if (IsVisible) return;
         if (!_settings.Current.ShowVolumeOsd) return;
-        _osd.ShowVolume(volume, muted, TrayCenterX?.Invoke());
+        Osd.ShowVolume(volume, muted, TrayCenterX?.Invoke());
     }
 
     public void ToggleSpeakerMuteFromTray()
@@ -648,8 +669,8 @@ public partial class MainWindow : Window
         string inName = inChanged ? ToastName(FriendlyOf(_audio.DefaultInput())) : "";
         ThemeManager.Apply();
         // One pill at a time: output wins if both changed inside the debounce window.
-        if (!string.IsNullOrWhiteSpace(outName)) _deviceToast.ShowDevice(outName, isInput: false, avoidPanel: IsVisible);
-        else if (!string.IsNullOrWhiteSpace(inName)) _deviceToast.ShowDevice(inName, isInput: true, avoidPanel: IsVisible);
+        if (!string.IsNullOrWhiteSpace(outName)) DeviceToast.ShowDevice(outName, isInput: false, avoidPanel: IsVisible);
+        else if (!string.IsNullOrWhiteSpace(inName)) DeviceToast.ShowDevice(inName, isInput: true, avoidPanel: IsVisible);
     }
 
     /// <summary>Immediately dismisses the device-switch toast and cancels any queued one.</summary>
@@ -657,7 +678,7 @@ public partial class MainWindow : Window
     {
         _pendingOutChange = _pendingInChange = false;
         _deviceToastTimer?.Stop();
-        _deviceToast.HideNow();
+        _deviceToast?.HideNow();
     }
 
     private void HidePanel()
@@ -1135,8 +1156,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        double travel = w - 18;
-        if (travel <= 0) return;
+        // Start at the very left edge of the track, matching the slider's fill bar.
+        double travel = w;
         double bandW = Math.Max(0, p * travel);
 
         // Low levels glow a little softer, loud ones a touch brighter.
@@ -1200,7 +1221,6 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Height = 26,
             Width = 0,
-            Margin = new Thickness(9, 0, 0, 0),
             Visibility = Visibility.Collapsed
         };
         var glow = new Border
@@ -1332,21 +1352,6 @@ public partial class MainWindow : Window
         Grid.SetColumn(iconBtn, 0);
         root.Children.Add(iconBtn);
 
-        // Live output light band: one continuous soft halo + luminous core behind the slider
-        // thumb (added before the slider so the knob stays crisp and there is no gap in the middle).
-        var peakLayer = new Grid
-        {
-            Margin = new Thickness(14, 0, 6, 0),
-            Height = 26,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-            ClipToBounds = true
-        };
-        var peakBand = MakePeakSegment();
-        peakLayer.Children.Add(peakBand);
-        Grid.SetColumn(peakLayer, 1);
-        root.Children.Add(peakLayer);
-
         // ---- slider ----
         var slider = new Slider
         {
@@ -1360,6 +1365,22 @@ public partial class MainWindow : Window
         };
         Grid.SetColumn(slider, 1);
         root.Children.Add(slider);
+
+        // Live output light band: one continuous halo + luminous core drawn OVER the slider fill
+        // so it starts right at the left end of the track (an underlay would be hidden by the
+        // accent-filled RepeatButton). No split around the thumb => no gap in the middle.
+        var peakLayer = new Grid
+        {
+            Margin = new Thickness(14, 0, 6, 0),
+            Height = 26,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            ClipToBounds = true
+        };
+        var peakBand = MakePeakSegment();
+        peakLayer.Children.Add(peakBand);
+        Grid.SetColumn(peakLayer, 1);
+        root.Children.Add(peakLayer);
 
         // ---- percentage ----
         var pct = new TextBlock
@@ -2304,7 +2325,7 @@ public partial class MainWindow : Window
         if (_loadingSettings) return;
         _settings.Current.ShowVolumeOsd = VolumeOsdSwitch.IsChecked == true;
         _settings.Save();
-        if (!_settings.Current.ShowVolumeOsd) _osd.CloseNow();
+        if (!_settings.Current.ShowVolumeOsd) _osd?.CloseNow();
     }
 
     private void DeviceToastSwitch_Click(object sender, RoutedEventArgs e)
@@ -2316,7 +2337,7 @@ public partial class MainWindow : Window
         {
             _pendingOutChange = _pendingInChange = false;
             _deviceToastTimer?.Stop();
-            _deviceToast.HideNow();
+            _deviceToast?.HideNow();
         }
     }
 
@@ -2373,7 +2394,7 @@ public partial class MainWindow : Window
         _inputId = null;
         _pendingOutChange = _pendingInChange = false;
         _deviceToastTimer?.Stop();
-        _deviceToast.HideNow();
+        _deviceToast?.HideNow();
         HotkeysChanged?.Invoke();
         Refresh(force: true);
     }

@@ -36,6 +36,14 @@ public partial class DeviceToastWindow : Window
         };
     }
 
+    public void RetintAcrylic()
+    {
+        if (!IsVisible) return;
+        AcrylicHelper.Retint(ToastCard, "toast",
+            new Rect(Left + 8, Top + 8, Math.Max(8, Width - 16), Math.Max(8, Height - 16)),
+            ThemeManager.IsDark, compact: true);
+    }
+
     /// <summary>Shows one device: <paramref name="isInput"/> picks the microphone glyph, otherwise the speaker.</summary>
     public void ShowDevice(string name, bool isInput, bool avoidPanel)
     {

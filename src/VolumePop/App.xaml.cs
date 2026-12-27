@@ -41,25 +41,18 @@ public partial class App : Application
             return;
         }
 
-        ThemeManager.Apply();
-
-        Settings = new SettingsService();
-        // Put the tray icon up first: the app is live in the notification area almost immediately
-        // after logon; the heavier audio / shortcut work runs right after at idle priority.
+        // Register the tray icon FIRST, before any settings / audio / XAML work: Explorer's
+        // Shell_NotifyIcon call is the slowest single startup step (~170 ms), so showing the icon
+        // immediately makes the app feel live at logon while the rest initialises right after.
         CreateTray();
 
+        ThemeManager.Apply();
+        Settings = new SettingsService();
+
         Audio = new AudioService();
+        Audio.HiddenApps = () => Settings.Current.HiddenApps;
         Audio.DefaultDeviceChanged += OnDefaultDeviceChanged;
-
-        _window = new MainWindow(Settings, Audio, OnOutputVolumeRead);
-        MainWindow = _window;
-
-        _window.TrayCenterX = () => _tray?.IconCenterX();
-        _window.OsdVisibilityChanged += ApplyTrayTip;
-        _window.IsVisibleChanged += (_, _) => ApplyTrayTip();
-        _window.HotkeysChanged += ApplyHotkeys;
-        if (_tray != null) _tray.HotkeyPressed += OnGlobalHotkey;
-        ApplyHotkeys();
+        EnsureMain();
 
         try
         {
@@ -69,7 +62,7 @@ public partial class App : Application
 
         // Optional command line: --show opens the panel right away (handy for testing).
         if (e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase)))
-            _window.ShowNearTray();
+            EnsureMain().ShowNearTray();
 
         // One-time work after the tray icon is visible: auto-start entry, shortcuts, the initial
         // volume / tray icon sync and the first-use audio caches for an instant first open.
@@ -113,27 +106,41 @@ public partial class App : Application
         {
             switch (id)
             {
-                case 1: _window?.SwitchToNextOutput(); break;
-                case 2: _window?.SwitchToNextInput(); break;
-                case 3: _window?.ToggleFromTray(); break;
-                case 4: _window?.ToggleSpeakerMuteFromTray(); break;
-                case 5: _window?.ToggleMicMuteFromTray(); break;
+                case 1: EnsureMain().SwitchToNextOutput(); break;
+                case 2: EnsureMain().SwitchToNextInput(); break;
+                case 3: EnsureMain().ToggleFromTray(); break;
+                case 4: EnsureMain().ToggleSpeakerMuteFromTray(); break;
+                case 5: EnsureMain().ToggleMicMuteFromTray(); break;
             }
         }
         catch { }
+    }
+
+    private MainWindow EnsureMain()
+    {
+        if (_window != null) return _window;
+        _window = new MainWindow(Settings, Audio, OnOutputVolumeRead);
+        MainWindow = _window;
+        _window.TrayCenterX = () => _tray?.IconCenterX();
+        _window.OsdVisibilityChanged += ApplyTrayTip;
+        _window.IsVisibleChanged += (_, _) => ApplyTrayTip();
+        _window.HotkeysChanged += ApplyHotkeys;
+        if (_tray != null) _tray.HotkeyPressed += OnGlobalHotkey;
+        ApplyHotkeys();
+        return _window;
     }
 
     private void CreateTray()
     {
         _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
         _tray.TrayPointerDown += () => _window?.NoteTrayPointerDown();
-        _tray.LeftClick += () => _window?.ToggleFromTray();
+        _tray.LeftClick += () => EnsureMain().ToggleFromTray();
         _tray.RightClick += ShowTrayMenu;
         _tray.ThemeChanged += QueueThemeRefresh;
         _tray.OutsideClick += () => _window?.CloseFromOutsideClick();
         _tray.IsInsidePanel = IsInsideFlyout;
-        _tray.MiddleClick += () => _window?.HandleTrayMiddleClick();
-        _tray.Wheel += delta => _window?.AdjustTrayWheel(delta);
+        _tray.MiddleClick += () => EnsureMain().HandleTrayMiddleClick();
+        _tray.Wheel += delta => EnsureMain().AdjustTrayWheel(delta);
     }
 
     private TrayMenuWindow? _trayMenu;
@@ -349,7 +356,18 @@ public partial class App : Application
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
             {
                 _themeQueued = 0;
-                try { ThemeManager.Apply(); AcrylicHelper.ClearCache(); } catch { }
+                try
+                {
+                    bool wasDark = ThemeManager.IsDark;
+                    ThemeManager.Apply();
+                    if (wasDark != ThemeManager.IsDark)
+                    {
+                        AcrylicHelper.ClearCache();
+                        _window?.RefreshAcrylic();
+                        _trayMenu?.RetintAcrylic();
+                    }
+                }
+                catch { }
                 try
                 {
                     bool light = ThemeManager.SystemUsesLightTaskbar();

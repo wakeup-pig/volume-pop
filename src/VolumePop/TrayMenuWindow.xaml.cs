@@ -45,6 +45,14 @@ public partial class TrayMenuWindow : Window
     /// <summary>Closes the menu safely (no-op when it is already closing).</summary>
     public void Dismiss() => CloseMenu();
 
+    public void RetintAcrylic()
+    {
+        if (!IsVisible) return;
+        AcrylicHelper.Retint(MenuCard, "traymenu",
+            new Rect(Left + 12, Top + 12, Math.Max(8, ActualWidth - 24), Math.Max(8, ActualHeight - 24)),
+            ThemeManager.IsDark);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
 

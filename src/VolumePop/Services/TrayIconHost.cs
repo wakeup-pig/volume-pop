@@ -255,11 +255,11 @@ public sealed class TrayIconHost : IDisposable
                 {
                     try { TrayPointerDown?.Invoke(); } catch { }
                 }
-                // Only a click on the desktop / taskbar dismisses immediately. Clicking another app
-                // (e.g. Windows Settings while changing the accent colour) goes through Deactivated's
-                // deferred close so a theme broadcast can cancel it and keep the flyout open.
+                // Any real click outside the icon and flyout dismisses immediately, EXCEPT clicks
+                // inside Windows Settings / theme tools: those go through Deactivated's deferred
+                // close so the theme broadcast can cancel it and keep the flyout open.
                 if (!IsOverIcon(info.pt) && IsInsidePanel?.Invoke(info.pt.X, info.pt.Y) != true
-                    && IsDesktopOrTaskbar(info.pt))
+                    && !IsSettingsOrThemeWindow(info.pt))
                 {
                     var handler = OutsideClick;
                     if (handler != null)
@@ -310,7 +310,7 @@ public sealed class TrayIconHost : IDisposable
         catch { return null; }
     }
 
-    private static bool IsDesktopOrTaskbar(NativeMethods.POINT pt)
+    private static bool IsSettingsOrThemeWindow(NativeMethods.POINT pt)
     {
         try
         {
@@ -319,7 +319,16 @@ public sealed class TrayIconHost : IDisposable
             h = NativeMethods.GetAncestor(h, 2 /* GA_ROOT */);
             var cls = new StringBuilder(128);
             NativeMethods.GetClassNameW(h, cls, cls.Capacity);
-            return cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+            if (cls.ToString() is "ApplicationFrameWindow" or "CabinetWClass" or "Windows.UI.Core.CoreWindow")
+                return true;
+            NativeMethods.GetWindowThreadProcessId(h, out uint pid);
+            if (pid != 0)
+            {
+                string name = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName;
+                if (name is "SystemSettings" or "control" or "rundll32" or "ShellExperienceHost")
+                    return true;
+            }
+            return false;
         }
         catch { return false; }
     }
@@ -426,6 +435,9 @@ public sealed class TrayIconHost : IDisposable
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern uint RegisterWindowMessageW(string lpString);

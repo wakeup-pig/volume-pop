@@ -21,9 +21,9 @@ public enum TrayMiddleAction
 
 public class AppSettings
 {
-    /// <summary>8 = adds hotkeys for panel, speaker mute and microphone mute.</summary>
+    /// <summary>9 = adds HiddenApps (per-app exclusion list) to hide background audio clutter.</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-    public const int CurrentSchemaVersion = 8;
+    public const int CurrentSchemaVersion = 9;
 
     public bool AutoStart { get; set; } = true;
     public bool HideSystemSounds { get; set; } = true;
@@ -49,6 +49,9 @@ public class AppSettings
     public string? SpeakerMuteHotkey { get; set; }
     /// <summary>Global hotkey that toggles microphone mute; null = unset.</summary>
     public string? MicMuteHotkey { get; set; }
+
+    /// <summary>Exe / app names that must never appear as an application volume row.</summary>
+    public List<string> HiddenApps { get; set; } = new() { "lightingservice.exe" };
 
     /// <summary>Desktop / Start-menu shortcuts were created for <see cref="ShortcutExe"/>.</summary>
     public bool ShortcutsCreated { get; set; }

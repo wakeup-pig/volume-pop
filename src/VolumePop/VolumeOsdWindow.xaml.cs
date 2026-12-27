@@ -38,6 +38,14 @@ public partial class VolumeOsdWindow : Window
         };
     }
 
+    public void RetintAcrylic()
+    {
+        if (!IsVisible) return;
+        AcrylicHelper.Retint(OsdCard, "osd",
+            new Rect(Left + 8, Top + 8, Math.Max(8, Width - 16), Math.Max(8, Height - 16)),
+            ThemeManager.IsDark, compact: true);
+    }
+
     /// <summary>
     /// Shows the readout centred on <paramref name="anchorScreenX"/> (the tray icon in physical
     /// screen pixels) so it never drifts sideways with the pointer; falls back to the pointer when

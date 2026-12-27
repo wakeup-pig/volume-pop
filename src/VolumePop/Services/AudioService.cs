@@ -42,6 +42,26 @@ public class AudioService
     /// <summary>Raised (on a COM thread) when the default playback (Render) or recording (Capture) device changes.</summary>
     public event Action<DataFlow>? DefaultDeviceChanged;
 
+    /// <summary>Exe / app names to exclude from the volume rows (e.g. Logitech's idle LightingService).</summary>
+    public Func<IReadOnlyList<string>>? HiddenApps { get; set; }
+
+    private bool IsHidden(AppIdentity id)
+    {
+        var list = HiddenApps?.Invoke();
+        if (list == null || list.Count == 0) return false;
+        string exe = System.IO.Path.GetFileName(id.Key);
+        foreach (var raw in list)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string needle = raw.Trim();
+            if (string.Equals(needle, exe, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(needle, id.Name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(needle, id.Key, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     public AudioService()
     {
         try
@@ -308,6 +328,7 @@ public class AudioService
                     if (identity == null) continue;
                     if (identity.Key == "pid:" + selfPid) continue;
                     if (identity.IsWallpaper && hideWallpaper) continue;
+                    if (IsHidden(identity)) continue;
 
                     // Idle background helper (service / hidden helper) without any window: the native
                     // mixer does not list those, and they only add clutter.
