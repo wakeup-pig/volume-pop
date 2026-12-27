@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
@@ -15,6 +16,9 @@ public partial class VolumeOsdWindow : Window
     private static readonly TimeSpan VisibleTime = TimeSpan.FromMilliseconds(2000);
 
     private readonly DispatcherTimer _hideTimer;
+    // Real-time DWM acrylic + native shadow behind the card (this window only draws content,
+    // the 1px border, and the slide/fade animation).
+    private readonly AcrylicBackdrop _backdrop = new(compact: true);
     private int _gen;
     private bool _hiding;
 
@@ -26,6 +30,7 @@ public partial class VolumeOsdWindow : Window
         InitializeComponent();
         // Create the HWND up front: the first wheel notch must not pay window-creation cost.
         try { new WindowInteropHelper(this).EnsureHandle(); } catch { }
+        Slide.Changed += (_, _) => SyncBackdrop();
         _hideTimer = new DispatcherTimer { Interval = VisibleTime };
         _hideTimer.Tick += (_, _) => BeginHide();
         SourceInitialized += (_, _) =>
@@ -38,12 +43,44 @@ public partial class VolumeOsdWindow : Window
         };
     }
 
-    public void RetintAcrylic()
+    /// <summary>
+    /// Visible card rectangle (DIPs): the card rect translated by the slide transform, clipped to
+    /// the window bottom so the backdrop never spills below the OSD's own animation clip.
+    /// </summary>
+    private Rect CardRect()
     {
-        if (!IsVisible) return;
-        AcrylicHelper.Retint(OsdCard, "osd",
-            new Rect(Left + 8, Top + 8, Math.Max(8, Width - 16), Math.Max(8, Height - 16)),
-            ThemeManager.IsDark, compact: true);
+        double x = Left + 8;
+        double y = Top + 8 + Slide.Y;
+        double w = Math.Max(8, Width - 16);
+        double h = Math.Max(8, Height - 16);
+        double visH = Math.Min(y + h, Top + Height) - y;
+        if (visH < 1) return new Rect(x, -400, w, 1);
+        return new Rect(x, y, w, visH);
+    }
+
+    private (double X, double Y) DpiScale()
+    {
+        try
+        {
+            var d = VisualTreeHelper.GetDpi(this);
+            return (d.DpiScaleX > 0.2 && d.DpiScaleX < 5 ? d.DpiScaleX : 1.0,
+                    d.DpiScaleY > 0.2 && d.DpiScaleY < 5 ? d.DpiScaleY : 1.0);
+        }
+        catch { return (1.0, 1.0); }
+    }
+
+    private void SyncBackdrop()
+    {
+        if (!_backdrop.IsVisible) return;
+        var (sx, sy) = DpiScale();
+        _backdrop.MoveTo(CardRect(), sx, sy);
+    }
+
+    private void ShowBackdrop()
+    {
+        var (sx, sy) = DpiScale();
+        _backdrop.ShowAt(CardRect(), sx, sy);
+        AcrylicBackdrop.RaiseContent(this);
     }
 
     /// <summary>
@@ -55,6 +92,7 @@ public partial class VolumeOsdWindow : Window
     {
         percent = Math.Clamp(percent, 0.0, 100.0);
         int gen = ++_gen;
+        bool wasHiding = _hiding;
         _hiding = false;
         _hideTimer.Stop();
 
@@ -86,16 +124,36 @@ public partial class VolumeOsdWindow : Window
             Slide.Y = 22;
             var wa = SystemParameters.WorkArea;
             Top = Math.Round(wa.Bottom - Height - 2);
-            AcrylicHelper.Apply(OsdCard, "osd",
-                new Rect(Left + 8, Top + 8, Math.Max(8, Width - 16), Math.Max(8, Height - 16)),
-                ThemeManager.IsDark, compact: true);
+            ShowBackdrop();
             Show();
             UpdateLayout();
+            AcrylicBackdrop.RaiseContent(this);
             Fill.BeginAnimation(WidthProperty, null);
             Fill.Width = TrackBar.ActualWidth * percent / 100.0;
         }
         else
         {
+            if (wasHiding)
+            {
+                // A wheel notch arrived while the fade-out was still in flight: bring the readout
+                // back instead of letting the old fade finish and leave the surface empty.
+                var back = new DoubleAnimation(1, TimeSpan.FromMilliseconds(120))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                back.Completed += (_, _) =>
+                {
+                    if (gen != _gen || _hiding) return;
+                    BeginAnimation(OpacityProperty, null);
+                    Opacity = 1;
+                };
+                BeginAnimation(OpacityProperty, back);
+                Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(150))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+            }
+            SyncBackdrop();
             double targetW = TrackBar.ActualWidth * percent / 100.0;
             var anim = new DoubleAnimation(targetW, TimeSpan.FromMilliseconds(90))
             {
@@ -159,11 +217,13 @@ public partial class VolumeOsdWindow : Window
             Opacity = 0;
             _hiding = false;
             Hide();
-            AcrylicHelper.Detach(OsdCard);
+            _backdrop.Hide();
             VisibleChanged?.Invoke();
         };
         BeginAnimation(OpacityProperty, fade);
-        Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(0, 22, TimeSpan.FromMilliseconds(200))
+        // Slide the whole pill down past the window's bottom clip (just above the taskbar) so the
+        // acrylic surface leaves the screen smoothly instead of blinking out at the end of the fade.
+        Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(0, 58, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         });

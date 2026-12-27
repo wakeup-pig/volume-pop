@@ -122,6 +122,7 @@ public partial class App : Application
         _window = new MainWindow(Settings, Audio, OnOutputVolumeRead);
         MainWindow = _window;
         _window.TrayCenterX = () => _tray?.IconCenterX();
+        _window.IsTrayMenuOpen = () => _trayMenu != null;
         _window.OsdVisibilityChanged += ApplyTrayTip;
         _window.IsVisibleChanged += (_, _) => ApplyTrayTip();
         _window.HotkeysChanged += ApplyHotkeys;
@@ -364,7 +365,7 @@ public partial class App : Application
                     ThemeManager.Apply();
                     if (wasDark != ThemeManager.IsDark)
                     {
-                        AcrylicHelper.SetDark(ThemeManager.IsDark);
+                        AcrylicBackdrop.SetDark(ThemeManager.IsDark);
                     }
                 }
                 catch { }
@@ -398,7 +399,10 @@ public partial class App : Application
             var h = new WindowInteropHelper(w).Handle;
             var hit = WindowFromPoint(new NativePoint { X = x, Y = y });
             if (hit == IntPtr.Zero) return false;
-            return GetAncestor(hit, 2 /* GA_ROOT */) == h;
+            var root = GetAncestor(hit, 2 /* GA_ROOT */);
+            if (root == h) return true;
+            // The device dropdown is an owned popup HWND: a click in it is still inside the flyout.
+            return w.IsDevicePopupHwnd(root);
         }
         catch { return false; }
     }

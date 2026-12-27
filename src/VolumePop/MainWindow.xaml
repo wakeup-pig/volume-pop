@@ -23,16 +23,18 @@
          Only Stage.Height animates: the layered window itself is never resized per frame, which
          keeps page transitions perfectly smooth. -->
     <Grid x:Name="Stage" VerticalAlignment="Bottom" Height="480">
-    <!-- Shadow + card travel together (CardSlide) so the shadow never sits detached while the
-         card slides up / down. The cached 9-slice shadow texture is cheap to redraw while
-         Stage.Height animates. -->
+    <!-- Card travels on its own (CardSlide); the real-time DWM acrylic + native shadow live on
+         the AcrylicBackdrop surface that tracks the card's exact screen rectangle every frame. -->
     <Grid x:Name="CardGroup">
       <Grid.RenderTransform>
         <TranslateTransform x:Name="CardSlide" Y="0"/>
       </Grid.RenderTransform>
-      <local:NineSliceShadow/>
       <!-- ============ card ============ -->
-      <Border x:Name="Card" Margin="24,24,24,12" Background="{DynamicResource CardBrush}"
+      <!-- Near-transparent (alpha 1/255) fill: the compositor acrylic backdrop underneath supplies
+           the frosted surface, while this window only draws the controls and the 1px native border.
+           The 1/255 alpha keeps the whole card hit-testable in the layered window (alpha 0 pixels
+           fall through to the desktop and would dismiss the flyout on a click in a blank area). -->
+      <Border x:Name="Card" Margin="24,24,24,12" Background="#01FFFFFF"
               BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="9">
 
       <Grid ClipToBounds="True">
@@ -393,15 +395,12 @@
     <!-- ============ device dropdown (always opens upward) ============ -->
     <Popup x:Name="DevicePopup" Placement="Top" AllowsTransparency="True" StaysOpen="True"
            PopupAnimation="None" VerticalOffset="-6" Closed="DevicePopup_Closed">
-      <Border x:Name="MenuBorder" Background="{DynamicResource CardBrush}"
+      <Border x:Name="MenuBorder" Background="#01FFFFFF"
               BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
               CornerRadius="8" Padding="0,4" Margin="10" Opacity="0">
         <Border.RenderTransform>
           <TranslateTransform x:Name="MenuSlide" Y="0"/>
         </Border.RenderTransform>
-        <Border.Effect>
-          <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.30" Color="#000000"/>
-        </Border.Effect>
         <StackPanel x:Name="MenuPanel"/>
       </Border>
     </Popup>

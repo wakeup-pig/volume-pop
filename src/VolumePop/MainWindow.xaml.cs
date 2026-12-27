@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -32,6 +33,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _peakTimer;
     private readonly PeakPoller _peakPoller = new();
     // Created on first use so logon only pays for the main flyout.
+    // Real-time DWM acrylic surfaces under the main card and the device dropdown.
+    private AcrylicBackdrop? _backdrop;
+    private AcrylicBackdrop? _menuBackdrop;
+    private AcrylicBackdrop Backdrop => _backdrop ??= new AcrylicBackdrop();
     private VolumeOsdWindow? _osd;
     private DeviceToastWindow? _deviceToast;
     private VolumeOsdWindow Osd => _osd ??= CreateOsd();
@@ -50,6 +55,12 @@ public partial class MainWindow : Window
 
     /// <summary>Screen X (physical pixels) of the tray icon; the volume OSD centres on it.</summary>
     public Func<double?>? TrayCenterX { get; set; }
+
+    /// <summary>
+    /// True while the tray context menu is on screen. It is an independent topmost window, so the
+    /// flyout must not re-raise itself above it when it refreshes.
+    /// </summary>
+    public Func<bool>? IsTrayMenuOpen { get; set; }
 
     /// <summary>Raised when the volume OSD shows or hides (the tray tooltip yields to it).</summary>
     public event Action? OsdVisibilityChanged;
@@ -193,6 +204,18 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
 
+        // Keep the real-time acrylic backdrop glued to the card's visible rect through every
+        // slide, page resize and menu animation frame.
+        CardSlide.Changed += (_, _) => SyncBackdrop();
+        Stage.SizeChanged += (_, _) => SyncBackdrop();
+        MenuSlide.Changed += (_, _) => SyncMenuBackdrop();
+        DevicePopup.Opened += (_, _) =>
+        {
+            if (!DevicePopup.IsOpen) return;
+            MenuBorder.UpdateLayout();
+            ShowMenuBackdrop();
+        };
+
         Loaded += (_, _) =>
         {
             LoadSettingsUi();
@@ -221,7 +244,7 @@ public partial class MainWindow : Window
             ScheduleDeactivateHide();
         };
 
-        Activated += (_, _) => _deactivateTimer?.Stop();
+        Activated += (_, _) => { _deactivateTimer?.Stop(); KeepTopmost(); };
 
         // The device menu stays open on its own (StaysOpen=True) so the chip click toggles it
         // reliably: a press anywhere else in the panel closes it.
@@ -352,6 +375,17 @@ public partial class MainWindow : Window
 
     /* ================= show / hide ================= */
 
+    /// <summary>True when <paramref name="rootHwnd"/> is the open device-dropdown popup of this flyout.</summary>
+    public bool IsDevicePopupHwnd(IntPtr rootHwnd)
+    {
+        try
+        {
+            return DevicePopup.IsOpen && PresentationSource.FromVisual(MenuBorder) is HwndSource src
+                   && src.Handle == rootHwnd;
+        }
+        catch { return false; }
+    }
+
     public void AllowClose() => _allowClose = true;
 
     /// <summary>
@@ -412,12 +446,17 @@ public partial class MainWindow : Window
             Opacity = 0;
             CardSlide.Y = 3000;
             Reposition();
-            // Starts live acrylic BEFORE showing the window, so the first capture sees the desktop.
-            AcrylicHelper.Apply(Card, "card", CardRect, ThemeManager.IsDark);
+            // Show the real-time DWM acrylic surface first (parked off-screen), then the content
+            // window so the card stays above its backdrop. The surface is revealed as the card
+            // rises into view and tracks its visible rectangle every frame.
+            var (sx, sy) = DpiScale();
+            Backdrop.ShowAt(new Rect(Left + Card.Margin.Left, -400,
+                Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right), 1), sx, sy);
             Show();
             UpdateLayout();
             CardSlide.Y = SlideDistance();
             Reposition();
+            AcrylicBackdrop.RaiseContent(this);
         }
         else
         {
@@ -429,6 +468,7 @@ public partial class MainWindow : Window
 
         Activate();
         Topmost = true;
+        KeepTopmost();
 
         double from = CardSlide.Y;
         var slide = new DoubleAnimation(from, 0, OpenDuration)
@@ -472,16 +512,106 @@ public partial class MainWindow : Window
         else ShowNearTray();
     }
 
+    /// <summary>Device-Independent-Pixel scale of this window's monitor (1.0 at 96 DPI).</summary>
+    private (double X, double Y) DpiScale()
+    {
+        try
+        {
+            var d = VisualTreeHelper.GetDpi(this);
+            double x = d.DpiScaleX, y = d.DpiScaleY;
+            return (x > 0.2 && x < 5 ? x : 1.0, y > 0.2 && y < 5 ? y : 1.0);
+        }
+        catch { return (1.0, 1.0); }
+    }
+
+    /// <summary>
+    /// Visible screen rectangle (DIPs) of the card: the full card rect translated by CardSlide,
+    /// clipped to the content window's bottom edge (which sits on the taskbar's top edge) so the
+    /// acrylic surface never slides over the taskbar.
+    /// </summary>
     private Rect CardRect()
     {
         double cw = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
         double ch = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
-        double st = Top + (Height - Stage.Height);
-        return new Rect(Left + Card.Margin.Left, st + Card.Margin.Top, cw, ch);
+        double stageTop = Top + (Height - Stage.Height);
+        double cardTop = stageTop + Card.Margin.Top + CardSlide.Y;
+        double windowBottom = Top + Height;
+        double h = Math.Min(cardTop + ch, windowBottom) - cardTop;
+        if (h < 2) return new Rect(Left + Card.Margin.Left, -400, cw, 1);
+        return new Rect(Left + Card.Margin.Left, cardTop, cw, h);
     }
 
+    private void SyncBackdrop()
+    {
+        if (_backdrop is not { IsVisible: true }) return;
+        var (sx, sy) = DpiScale();
+        _backdrop.MoveTo(CardRect(), sx, sy);
+    }
+
+    /// <summary>Exact screen rectangle (DIPs) of the device dropdown card, including its slide offset.</summary>
+    private Rect MenuCardRect()
+    {
+        try
+        {
+            if (PresentationSource.FromVisual(MenuBorder) is HwndSource src && src.Handle != IntPtr.Zero)
+            {
+                GetWindowRect(src.Handle, out var r);
+                var (sx, sy) = DpiScale();
+                double m = MenuBorder.Margin.Left; // transparent margin around the card inside the popup
+                double w = MenuBorder.ActualWidth > 4 ? MenuBorder.ActualWidth : Math.Max(84, MenuBorder.Width);
+                double h = MenuBorder.ActualHeight > 4 ? MenuBorder.ActualHeight : 48;
+                return new Rect(r.Left / sx + m, r.Top / sy + m + MenuSlide.Y, w, h);
+            }
+        }
+        catch { }
+        return new Rect(Left + 24, Top + 24, 160, 80);
+    }
+
+    private void SyncMenuBackdrop()
+    {
+        if (_menuBackdrop is not { IsVisible: true } || !DevicePopup.IsOpen) return;
+        var (sx, sy) = DpiScale();
+        _menuBackdrop.MoveTo(MenuCardRect(), sx, sy);
+    }
+
+    private void ShowMenuBackdrop()
+    {
+        if (!DevicePopup.IsOpen) return;
+        var mb = _menuBackdrop ??= new AcrylicBackdrop();
+        var (sx, sy) = DpiScale();
+        mb.ShowAt(MenuCardRect(), sx, sy);
+        // Slot the surface directly below the popup (and above the main card it must blur). Raising
+        // the popup instead would drag its owner (the main window) above the surface.
+        if (PresentationSource.FromVisual(MenuBorder) is HwndSource ph) mb.PlaceBelow(ph.Handle);
+    }
+
+    /// <summary>
+    /// Keeps DWM z-order right while everything is topmost: main backdrop under main card, and —
+    /// when the device dropdown is open — its surface under the popup but over the main card.
+    /// </summary>
+    private void KeepTopmost()
+    {
+        if (!_isOpen || !IsVisible) return;
+        if (IsTrayMenuOpen?.Invoke() == true) return;
+        try
+        {
+            _backdrop?.Raise();
+            AcrylicBackdrop.RaiseContent(this);
+            if (DevicePopup.IsOpen && _menuBackdrop is { IsVisible: true }
+                && PresentationSource.FromVisual(MenuBorder) is HwndSource ph)
+                _menuBackdrop.PlaceBelow(ph.Handle);
+        }
+        catch { }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinRect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out WinRect lpRect);
+
     /// <summary>Re-applies the live acrylic tint after a light/dark theme switch.</summary>
-    public void RefreshAcrylic() => AcrylicHelper.SetDark(ThemeManager.IsDark);
+    public void RefreshAcrylic() => AcrylicBackdrop.SetDark(ThemeManager.IsDark);
 
     /// <summary>Immediate dismissal for a real click outside the flyout and tray icon.</summary>
     public void CloseFromOutsideClick()
@@ -741,7 +871,7 @@ public partial class MainWindow : Window
         BeginAnimation(OpacityProperty, null);
         Opacity = 1;
         StopPeakLoop();
-        AcrylicHelper.Detach(Card);
+        _backdrop?.Hide();
         Hide();
 
         // Give memory back only once the flyout stays closed: doing this on every hide stuttered
@@ -790,6 +920,7 @@ public partial class MainWindow : Window
 
     private void Refresh(bool force = false)
     {
+        if (_isOpen && IsVisible) KeepTopmost();
         if (_refreshing) return;
         _refreshing = true;
         _loading = true;
@@ -1801,8 +1932,10 @@ public partial class MainWindow : Window
         MenuBorder.BeginAnimation(OpacityProperty, null);
         MenuSlide.Y = 10;
         MenuBorder.Opacity = 0;
-        AcrylicHelper.Apply(MenuBorder, "card", CardRect, ThemeManager.IsDark);
         DevicePopup.IsOpen = true;
+        // Lay out the popup, then show its own real-time acrylic surface behind the card.
+        MenuBorder.UpdateLayout();
+        ShowMenuBackdrop();
 
         var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
         {
@@ -1845,7 +1978,7 @@ public partial class MainWindow : Window
 
     private void DevicePopup_Closed(object? sender, EventArgs e)
     {
-        AcrylicHelper.Detach(MenuBorder);
+        _menuBackdrop?.Hide();
         _menuGen++;
         _menuClosing = false;
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);

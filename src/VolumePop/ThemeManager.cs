@@ -37,7 +37,7 @@ public static class ThemeManager
         ("SlotHoverBrush",   "#98FFFFFF", "#38FFFFFF"),
         ("SlotPressedBrush", "#68E8E8E8", "#44FFFFFF"),
         ("OsdBrush",         "#A0FFFFFF", "#14FFFFFF"),
-        ("OsdBorderBrush",   "#20000000", "#28FFFFFF"),
+        ("OsdBorderBrush",   "#0A000000", "#1AFFFFFF"),
         ("OsdInkBrush",      "#1A1A1A", "#FFFFFF"),
         ("OsdTrackBrush",    "#8A8A8A", "#9A9A9C"),
         ("OsdFillBrush",     "#0067C0", "#4CC2FF"),

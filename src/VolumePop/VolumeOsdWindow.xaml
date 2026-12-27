@@ -24,15 +24,12 @@
        colour for the fill, like the native readout. -->
   <Grid Margin="8" IsHitTestVisible="False">
     <Border x:Name="OsdCard" Height="47"
-            Background="{DynamicResource OsdBrush}"
+            Background="#01FFFFFF"
             BorderBrush="{DynamicResource OsdBorderBrush}" BorderThickness="1"
             CornerRadius="9">
       <Border.RenderTransform>
         <TranslateTransform x:Name="Slide" Y="0"/>
       </Border.RenderTransform>
-      <Border.Effect>
-        <DropShadowEffect BlurRadius="8" ShadowDepth="1" Direction="270" Opacity="0.08" Color="#000000"/>
-      </Border.Effect>
       <Grid Margin="14,0,13,0">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="16"/>

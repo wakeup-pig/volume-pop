@@ -16,6 +16,7 @@ public partial class TrayMenuWindow : Window
     public event Action? SoundSettingsRequested;
     public event Action? ExitRequested;
 
+    private readonly AcrylicBackdrop _backdrop = new();
     private bool _ready;
     private bool _closing;
     private long _suppressDeactivateUntil;
@@ -27,6 +28,7 @@ public partial class TrayMenuWindow : Window
     public TrayMenuWindow()
     {
         InitializeComponent();
+        MenuSlide.Changed += (_, _) => SyncBackdrop();
         // Showing the flyout right after a click activates another window, which deactivates
         // this one; guard so Close() is never re-entered while the menu is already closing.
         Deactivated += (_, _) =>
@@ -47,19 +49,33 @@ public partial class TrayMenuWindow : Window
     {
         if (_closing) return;
         _closing = true;
-        AcrylicHelper.Detach(MenuCard);
+        _backdrop.Hide();
         Close();
     }
 
     /// <summary>Closes the menu safely (no-op when it is already closing).</summary>
     public void Dismiss() => CloseMenu();
 
-    public void RetintAcrylic()
+    /// <summary>Card rect (DIPs) inside the window: 12 px transparent margin on every side.</summary>
+    private Rect CardRect() => new(Left + 12, Top + 12 + MenuSlide.Y,
+        Math.Max(8, ActualWidth - 24), Math.Max(8, ActualHeight - 24));
+
+    private (double X, double Y) DpiScale()
     {
-        if (!IsVisible) return;
-        AcrylicHelper.Retint(MenuCard, "traymenu",
-            new Rect(Left + 12, Top + 12, Math.Max(8, ActualWidth - 24), Math.Max(8, ActualHeight - 24)),
-            ThemeManager.IsDark);
+        try
+        {
+            var d = VisualTreeHelper.GetDpi(this);
+            return (d.DpiScaleX > 0.2 && d.DpiScaleX < 5 ? d.DpiScaleX : 1.0,
+                    d.DpiScaleY > 0.2 && d.DpiScaleY < 5 ? d.DpiScaleY : 1.0);
+        }
+        catch { return (1.0, 1.0); }
+    }
+
+    private void SyncBackdrop()
+    {
+        if (!_backdrop.IsVisible) return;
+        var (sx, sy) = DpiScale();
+        _backdrop.MoveTo(CardRect(), sx, sy);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -87,10 +103,10 @@ public partial class TrayMenuWindow : Window
         // SizeToContent's measured height can differ from the final one; align the real card bottom
         // to 12 px above the taskbar (Grid Margin 12), exactly matching the main flyout.
         Top = Math.Round(wa.Bottom - ActualHeight);
-        // Still Opacity=0 here, so capture sees the desktop behind the menu, not the menu itself.
-        AcrylicHelper.Apply(MenuCard, "traymenu",
-            new Rect(Left + 12, Top + 12, Math.Max(8, ActualWidth - 24), Math.Max(8, ActualHeight - 24)),
-            ThemeManager.IsDark);
+        // Real-time DWM acrylic + native shadow under the card; the menu window stays above it.
+        var (sx, sy) = DpiScale();
+        _backdrop.ShowAt(CardRect(), sx, sy);
+        AcrylicBackdrop.RaiseContent(this);
 
         Activate();
         _ready = true;
