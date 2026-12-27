@@ -114,6 +114,7 @@ public partial class DeviceToastWindow : Window
             Opacity = 0;
             _hiding = false;
             Hide();
+            AcrylicHelper.Detach(ToastCard);
         };
         BeginAnimation(OpacityProperty, fade);
         Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 6, TimeSpan.FromMilliseconds(180))

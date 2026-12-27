@@ -159,6 +159,7 @@ public partial class VolumeOsdWindow : Window
             Opacity = 0;
             _hiding = false;
             Hide();
+            AcrylicHelper.Detach(OsdCard);
             VisibleChanged?.Invoke();
         };
         BeginAnimation(OpacityProperty, fade);

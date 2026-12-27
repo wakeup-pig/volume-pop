@@ -61,6 +61,9 @@ public sealed class TrayIconHost : IDisposable
     /// <summary>Raised on tray-icon button-down, before focus changes, so rapid clicks are never lost.</summary>
     public event Action? TrayPointerDown;
 
+    /// <summary>Raised on tray-icon right-button-down, so the context menu can ignore its own focus loss.</summary>
+    public event Action? TrayRightPointerDown;
+
     /// <summary>Set by App so the global mouse hook knows the flyout's screen rectangle (physical px).</summary>
     public Func<int, int, bool>? IsInsidePanel;
 
@@ -251,9 +254,10 @@ public sealed class TrayIconHost : IDisposable
             try
             {
                 var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-                if (wParam == (IntPtr)0x0201 && IsOverIcon(info.pt))
+                if (IsOverIcon(info.pt))
                 {
-                    try { TrayPointerDown?.Invoke(); } catch { }
+                    if (wParam == (IntPtr)0x0201) { try { TrayPointerDown?.Invoke(); } catch { } }
+                    else if (wParam == (IntPtr)0x0204) { try { TrayRightPointerDown?.Invoke(); } catch { } }
                 }
                 // Any real click outside the icon and flyout dismisses immediately, EXCEPT clicks
                 // inside Windows Settings / theme tools: those go through Deactivated's deferred

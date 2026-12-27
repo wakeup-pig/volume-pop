@@ -14,9 +14,9 @@
     <SolidColorBrush x:Key="FlyoutFillBrush" Color="#0067C0"/>
     <SolidColorBrush x:Key="AccentSoftBrush" Color="#1F1A6FD0"/>
     <SolidColorBrush x:Key="LiveBrush" Color="#14B82C"/>
-    <SolidColorBrush x:Key="SlotBrush" Color="#B8FFFFFF"/>
-    <SolidColorBrush x:Key="SlotHoverBrush" Color="#CCFFFFFF"/>
-    <SolidColorBrush x:Key="SlotPressedBrush" Color="#A8FFFFFF"/>
+    <SolidColorBrush x:Key="SlotBrush" Color="#F7FFFFFF"/>
+    <SolidColorBrush x:Key="SlotHoverBrush" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="SlotPressedBrush" Color="#EAFFFFFF"/>
     <SolidColorBrush x:Key="HoverBrush" Color="#E4E4E8"/>
     <SolidColorBrush x:Key="HoverFaintBrush" Color="#14000000"/>
     <SolidColorBrush x:Key="MenuHoverBrush" Color="#E6E6E8"/>
@@ -24,9 +24,9 @@
     <SolidColorBrush x:Key="ChipLabelBrush" Color="#4A4A4F"/>
     <SolidColorBrush x:Key="RadioRingBrush" Color="#8A8A90"/>
     <SolidColorBrush x:Key="SegmentOnBrush" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="SetCardBrush" Color="#FAFAFA"/>
-    <SolidColorBrush x:Key="SetBorderBrush" Color="#CFCFD4"/>
-    <SolidColorBrush x:Key="SetLineBrush" Color="#ECECEE"/>
+    <SolidColorBrush x:Key="SetCardBrush" Color="#F7FFFFFF"/>
+    <SolidColorBrush x:Key="SetBorderBrush" Color="#12000000"/>
+    <SolidColorBrush x:Key="SetLineBrush" Color="#14000000"/>
     <SolidColorBrush x:Key="SwitchOffBrush" Color="#C9C9CD"/>
     <SolidColorBrush x:Key="ThumbStrokeBrush" Color="#66000000"/>
     <SolidColorBrush x:Key="OsdBrush" Color="#F3F3F3"/>
@@ -160,7 +160,7 @@
         <Setter.Value>
           <ControlTemplate TargetType="{x:Type Button}">
             <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
               <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="9,0,7,0"/>
             </Border>
             <ControlTemplate.Triggers>

@@ -18,13 +18,21 @@ public partial class TrayMenuWindow : Window
 
     private bool _ready;
     private bool _closing;
+    private long _suppressDeactivateUntil;
+
+    /// <summary>Ignores the focus loss caused by right-clicking the tray icon itself.</summary>
+    public void SuppressDeactivate(int ms) =>
+        _suppressDeactivateUntil = Math.Max(_suppressDeactivateUntil, Environment.TickCount64 + ms);
 
     public TrayMenuWindow()
     {
         InitializeComponent();
         // Showing the flyout right after a click activates another window, which deactivates
         // this one; guard so Close() is never re-entered while the menu is already closing.
-        Deactivated += (_, _) => { if (_ready) CloseMenu(); };
+        Deactivated += (_, _) =>
+        {
+            if (_ready && Environment.TickCount64 >= _suppressDeactivateUntil) CloseMenu();
+        };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -39,6 +47,7 @@ public partial class TrayMenuWindow : Window
     {
         if (_closing) return;
         _closing = true;
+        AcrylicHelper.Detach(MenuCard);
         Close();
     }
 
@@ -71,12 +80,17 @@ public partial class TrayMenuWindow : Window
         GetCursorPos(out var pt);
 
         double left = Math.Clamp(pt.X - w / 2.0, wa.Left + 8, wa.Right - w - 8);
-        double top = wa.Bottom - h - 10;
         Left = Math.Round(left);
-        Top = Math.Round(top);
-        AcrylicHelper.Apply(MenuCard, "traymenu",
-            new Rect(Left + 12, Top + 12, Math.Max(8, w - 24), Math.Max(8, h - 24)), ThemeManager.IsDark);
+        Top = Math.Round(wa.Bottom - h);
         Show();
+        UpdateLayout();
+        // SizeToContent's measured height can differ from the final one; align the real card bottom
+        // to 12 px above the taskbar (Grid Margin 12), exactly matching the main flyout.
+        Top = Math.Round(wa.Bottom - ActualHeight);
+        // Still Opacity=0 here, so capture sees the desktop behind the menu, not the menu itself.
+        AcrylicHelper.Apply(MenuCard, "traymenu",
+            new Rect(Left + 12, Top + 12, Math.Max(8, ActualWidth - 24), Math.Max(8, ActualHeight - 24)),
+            ThemeManager.IsDark);
 
         Activate();
         _ready = true;

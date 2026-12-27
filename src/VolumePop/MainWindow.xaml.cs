@@ -412,14 +412,8 @@ public partial class MainWindow : Window
             Opacity = 0;
             CardSlide.Y = 3000;
             Reposition();
-            // Capture the desktop BEFORE showing this window so the acrylic backdrop never grabs
-            // the card itself. The brush is cached by geometry/theme for zero per-frame cost.
-            double cardW = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
-            double cardH = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
-            double stageTop = Top + (Height - Stage.Height);
-            AcrylicHelper.Apply(Card, "card",
-                new Rect(Left + Card.Margin.Left, stageTop + Card.Margin.Top, cardW, cardH),
-                ThemeManager.IsDark);
+            // Starts live acrylic BEFORE showing the window, so the first capture sees the desktop.
+            AcrylicHelper.Apply(Card, "card", CardRect, ThemeManager.IsDark);
             Show();
             UpdateLayout();
             CardSlide.Y = SlideDistance();
@@ -478,19 +472,16 @@ public partial class MainWindow : Window
         else ShowNearTray();
     }
 
-    /// <summary>Re-applies acrylic after a live light/dark theme switch while the flyout is open.</summary>
-    public void RefreshAcrylic()
+    private Rect CardRect()
     {
-        if (!IsVisible) return;
-        double cardW = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
-        double cardH = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
-        double stageTop = Top + (Height - Stage.Height);
-        var rect = new Rect(Left + Card.Margin.Left, stageTop + Card.Margin.Top, cardW, cardH);
-        AcrylicHelper.Retint(Card, "card", rect, ThemeManager.IsDark);
-        if (DevicePopup.IsOpen) AcrylicHelper.Retint(MenuBorder, "card", rect, ThemeManager.IsDark);
-        _osd?.RetintAcrylic();
-        _deviceToast?.RetintAcrylic();
+        double cw = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
+        double ch = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
+        double st = Top + (Height - Stage.Height);
+        return new Rect(Left + Card.Margin.Left, st + Card.Margin.Top, cw, ch);
     }
+
+    /// <summary>Re-applies the live acrylic tint after a light/dark theme switch.</summary>
+    public void RefreshAcrylic() => AcrylicHelper.SetDark(ThemeManager.IsDark);
 
     /// <summary>Immediate dismissal for a real click outside the flyout and tray icon.</summary>
     public void CloseFromOutsideClick()
@@ -750,6 +741,7 @@ public partial class MainWindow : Window
         BeginAnimation(OpacityProperty, null);
         Opacity = 1;
         StopPeakLoop();
+        AcrylicHelper.Detach(Card);
         Hide();
 
         // Give memory back only once the flyout stays closed: doing this on every hide stuttered
@@ -1809,11 +1801,7 @@ public partial class MainWindow : Window
         MenuBorder.BeginAnimation(OpacityProperty, null);
         MenuSlide.Y = 10;
         MenuBorder.Opacity = 0;
-        double cW = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
-        double cH = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
-        double sTop = Top + (Height - Stage.Height);
-        AcrylicHelper.Apply(MenuBorder, "card",
-            new Rect(Left + Card.Margin.Left, sTop + Card.Margin.Top, cW, cH), ThemeManager.IsDark);
+        AcrylicHelper.Apply(MenuBorder, "card", CardRect, ThemeManager.IsDark);
         DevicePopup.IsOpen = true;
 
         var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
@@ -1857,6 +1845,7 @@ public partial class MainWindow : Window
 
     private void DevicePopup_Closed(object? sender, EventArgs e)
     {
+        AcrylicHelper.Detach(MenuBorder);
         _menuGen++;
         _menuClosing = false;
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);

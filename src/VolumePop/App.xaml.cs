@@ -134,6 +134,7 @@ public partial class App : Application
     {
         _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
         _tray.TrayPointerDown += () => _window?.NoteTrayPointerDown();
+        _tray.TrayRightPointerDown += () => _trayMenu?.SuppressDeactivate(350);
         _tray.LeftClick += () => EnsureMain().ToggleFromTray();
         _tray.RightClick += ShowTrayMenu;
         _tray.ThemeChanged += QueueThemeRefresh;
@@ -149,9 +150,10 @@ public partial class App : Application
     {
         if (_trayMenu != null)
         {
-            // right click again while the menu is open: toggle it closed
-            try { _trayMenu.Dismiss(); } catch { }
+            // Clear the reference first so the Closed handler cannot drop a newly created menu.
+            var old = _trayMenu;
             _trayMenu = null;
+            try { old.Dismiss(); } catch { }
             return;
         }
         var menu = new TrayMenuWindow();
@@ -362,9 +364,7 @@ public partial class App : Application
                     ThemeManager.Apply();
                     if (wasDark != ThemeManager.IsDark)
                     {
-                        AcrylicHelper.ClearCache();
-                        _window?.RefreshAcrylic();
-                        _trayMenu?.RetintAcrylic();
+                        AcrylicHelper.SetDark(ThemeManager.IsDark);
                     }
                 }
                 catch { }

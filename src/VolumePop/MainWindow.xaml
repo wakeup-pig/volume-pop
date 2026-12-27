@@ -214,7 +214,7 @@
             <!-- ===== 通用 ===== -->
             <Grid x:Name="GeneralPane" Margin="14,10,12,6" Visibility="Visible">
               <StackPanel>
-                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
+                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="8">
                   <StackPanel>
                     <Grid Height="40" Margin="12,0,11,0">
                       <TextBlock Text="开机自动启动" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
@@ -241,7 +241,7 @@
             <!-- ===== 托盘 ===== -->
             <Grid x:Name="TrayPane" Margin="14,10,12,6" Visibility="Collapsed">
               <StackPanel>
-                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
+                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="8">
                   <StackPanel>
                     <Grid Height="42" Margin="12,0,11,0">
                       <TextBlock Text="滚轮每格调整音量" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
@@ -268,7 +268,7 @@
             <!-- ===== 通知 ===== -->
             <Grid x:Name="NotifyPane" Margin="14,10,12,6" Visibility="Collapsed">
               <StackPanel>
-                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
+                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="8">
                   <StackPanel>
                     <Grid Height="40" Margin="12,0,11,0">
                       <TextBlock Text="音量调节提示" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
@@ -289,7 +289,7 @@
             <!-- ===== 快捷键 ===== -->
             <Grid x:Name="KeysPane" Margin="14,10,12,6" Visibility="Collapsed">
               <StackPanel>
-                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
+                <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="8">
                   <StackPanel>
                     <Grid Height="38" Margin="12,0,11,0">
                       <TextBlock Text="调出音量调节页面" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
