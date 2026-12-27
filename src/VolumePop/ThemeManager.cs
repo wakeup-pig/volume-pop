@@ -13,6 +13,7 @@ public static class ThemeManager
     private static readonly (string Key, string Light, string Dark)[] Palette =
     {
         ("CardBrush",        "#F9F9F9", "#282828"),
+        ("CardBorderBrush",  "#18000000", "#24FFFFFF"),
         ("InkBrush",         "#1A1A1A", "#FFFFFF"),
         ("TrackBrush",       "#8A8A8A", "#9A9A9C"),
         ("PctBrush",         "#1A1A1A", "#FFFFFF"),
@@ -25,15 +26,18 @@ public static class ThemeManager
         ("ChipLabelBrush",   "#4A4A4F", "#D0D0D0"),
         ("RadioRingBrush",   "#8A8A90", "#A0A0A0"),
         ("SegmentOnBrush",   "#FFFFFF", "#FFFFFF"), // overwritten with an accent-contrast ink
-        ("SetCardBrush",     "#F7FFFFFF", "#30FFFFFF"),
-        ("SetBorderBrush",   "#12000000", "#16FFFFFF"),
+        // Native Win11 tiles are translucent over the acrylic surface (~47% white) so the
+        // wallpaper softly tints them instead of looking pure white, with a faint 1px stroke.
+        ("SetCardBrush",     "#78FFFFFF", "#28FFFFFF"),
+        ("SetBorderBrush",   "#24000000", "#22FFFFFF"),
         ("SetLineBrush",     "#14000000", "#12FFFFFF"),
         ("SwitchOffBrush",   "#C9C9CD", "#5C5C5C"),
         ("ThumbStrokeBrush", "#66000000", "#66000000"),
-        ("SlotBrush",        "#F7FFFFFF", "#30FFFFFF"),
-        ("SlotHoverBrush",   "#FFFFFFFF", "#3EFFFFFF"),
-        ("SlotPressedBrush", "#EAFFFFFF", "#4AFFFFFF"),
-        ("OsdBrush",         "#F3F3F3", "#2C2C2C"),
+        ("SlotBrush",        "#78FFFFFF", "#28FFFFFF"),
+        ("SlotHoverBrush",   "#98FFFFFF", "#38FFFFFF"),
+        ("SlotPressedBrush", "#68E8E8E8", "#44FFFFFF"),
+        ("OsdBrush",         "#A0FFFFFF", "#14FFFFFF"),
+        ("OsdBorderBrush",   "#20000000", "#28FFFFFF"),
         ("OsdInkBrush",      "#1A1A1A", "#FFFFFF"),
         ("OsdTrackBrush",    "#8A8A8A", "#9A9A9C"),
         ("OsdFillBrush",     "#0067C0", "#4CC2FF"),
@@ -162,7 +166,8 @@ public static class ThemeManager
         // while the tray wheel OSD uses the base accent (AccentPalette[3] = #0078D4).
         Set(res, "AccentBrush", accent);
         Set(res, "FlyoutFillBrush", IsDark ? lightAccent : dark1Accent);
-        Set(res, "OsdFillBrush", IsDark ? lightAccent : dark1Accent);
+        // Native wheel OSD uses the base accent (AccentPalette[3]), not the darker flyout fill.
+        Set(res, "OsdFillBrush", accent);
         Set(res, "AccentSoftBrush", Color.FromArgb(IsDark ? (byte)0x2E : (byte)0x1F, accent.R, accent.G, accent.B));
         // Live peak band: a luminous translucent core plus a wider, faint halo (no white head).
         Set(res, "LivePeakBrush", Mix(accent, Colors.White, IsDark ? 0.30 : 0.14));

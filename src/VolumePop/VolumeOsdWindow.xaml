@@ -25,6 +25,7 @@
   <Grid Margin="8" IsHitTestVisible="False">
     <Border x:Name="OsdCard" Height="47"
             Background="{DynamicResource OsdBrush}"
+            BorderBrush="{DynamicResource OsdBorderBrush}" BorderThickness="1"
             CornerRadius="9">
       <Border.RenderTransform>
         <TranslateTransform x:Name="Slide" Y="0"/>

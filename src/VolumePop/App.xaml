@@ -6,6 +6,7 @@
 
     <!-- ============ palette (overridden at runtime by ThemeManager) ============ -->
     <SolidColorBrush x:Key="CardBrush" Color="#F9F9F9"/>
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#18000000"/>
     <SolidColorBrush x:Key="InkBrush" Color="#1A1A1A"/>
     <SolidColorBrush x:Key="TrackBrush" Color="#8A8A8A"/>
     <SolidColorBrush x:Key="PctBrush" Color="#1A1A1A"/>
@@ -14,9 +15,9 @@
     <SolidColorBrush x:Key="FlyoutFillBrush" Color="#0067C0"/>
     <SolidColorBrush x:Key="AccentSoftBrush" Color="#1F1A6FD0"/>
     <SolidColorBrush x:Key="LiveBrush" Color="#14B82C"/>
-    <SolidColorBrush x:Key="SlotBrush" Color="#F7FFFFFF"/>
-    <SolidColorBrush x:Key="SlotHoverBrush" Color="#FFFFFFFF"/>
-    <SolidColorBrush x:Key="SlotPressedBrush" Color="#EAFFFFFF"/>
+    <SolidColorBrush x:Key="SlotBrush" Color="#78FFFFFF"/>
+    <SolidColorBrush x:Key="SlotHoverBrush" Color="#98FFFFFF"/>
+    <SolidColorBrush x:Key="SlotPressedBrush" Color="#68E8E8E8"/>
     <SolidColorBrush x:Key="HoverBrush" Color="#E4E4E8"/>
     <SolidColorBrush x:Key="HoverFaintBrush" Color="#14000000"/>
     <SolidColorBrush x:Key="MenuHoverBrush" Color="#E6E6E8"/>
@@ -24,12 +25,13 @@
     <SolidColorBrush x:Key="ChipLabelBrush" Color="#4A4A4F"/>
     <SolidColorBrush x:Key="RadioRingBrush" Color="#8A8A90"/>
     <SolidColorBrush x:Key="SegmentOnBrush" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="SetCardBrush" Color="#F7FFFFFF"/>
-    <SolidColorBrush x:Key="SetBorderBrush" Color="#12000000"/>
+    <SolidColorBrush x:Key="SetCardBrush" Color="#78FFFFFF"/>
+    <SolidColorBrush x:Key="SetBorderBrush" Color="#24000000"/>
     <SolidColorBrush x:Key="SetLineBrush" Color="#14000000"/>
     <SolidColorBrush x:Key="SwitchOffBrush" Color="#C9C9CD"/>
     <SolidColorBrush x:Key="ThumbStrokeBrush" Color="#66000000"/>
-    <SolidColorBrush x:Key="OsdBrush" Color="#F3F3F3"/>
+    <SolidColorBrush x:Key="OsdBrush" Color="#A0FFFFFF"/>
+    <SolidColorBrush x:Key="OsdBorderBrush" Color="#20000000"/>
     <SolidColorBrush x:Key="OsdInkBrush" Color="#1A1A1A"/>
     <SolidColorBrush x:Key="OsdTrackBrush" Color="#8A8A8A"/>
     <SolidColorBrush x:Key="OsdFillBrush" Color="#0067C0"/>

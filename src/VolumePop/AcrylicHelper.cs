@@ -16,6 +16,9 @@ namespace VolumePop;
 public static class AcrylicHelper
 {
     private const int CapturePad = 24;
+    // Blur on a 1/3-resolution buffer and let WPF stretch it back: acrylic has no legible detail
+    // anyway, and this cuts the per-open capture+blur cost by ~9x (no visible opening delay).
+    private const int BlurDivisor = 3;
 
     private sealed class Target
     {
@@ -23,7 +26,6 @@ public static class AcrylicHelper
         public required string Tag;
         public required Func<Rect> RectProvider;
         public bool Dark, Compact;
-        public ImageBrush? Brush;
     }
 
     private static readonly Dictionary<Border, Target> Targets = new();
@@ -83,16 +85,22 @@ public static class AcrylicHelper
             string geoKey = $"{t.Tag}|{x}|{y}|{outW}|{outH}";
             if (!Blurred.ContainsKey(geoKey))
             {
-                if (CaptureScreen(x, y, outW + CapturePad * 2, outH + CapturePad * 2) is not var (buf, capW, capH))
+                int fullW = outW + CapturePad * 2, fullH = outH + CapturePad * 2;
+                if (CaptureScreen(x, y, fullW, fullH, BlurDivisor) is not var (buf, capW, capH))
                     return null;
-                int radius = Math.Max(5, (int)Math.Round(10 * scale));
+                int radius = Math.Max(2, (int)Math.Round(10 * scale / BlurDivisor));
                 BlurBgra(buf, capW, capH, radius);
-                BlurBgra(buf, capW, capH, Math.Max(3, radius / 2));
-                var cropped = new byte[outW * outH * 4];
-                for (int row = 0; row < outH; row++)
-                    Array.Copy(buf, ((row + CapturePad) * capW + CapturePad) * 4,
-                               cropped, row * outW * 4, outW * 4);
-                Blurred[geoKey] = (cropped, outW, outH);
+                BlurBgra(buf, capW, capH, Math.Max(1, radius / 2));
+                int pad = Math.Max(1, (int)Math.Round((double)CapturePad / BlurDivisor));
+                int cw = Math.Max(1, (int)Math.Ceiling((double)outW / BlurDivisor));
+                int ch = Math.Max(1, (int)Math.Ceiling((double)outH / BlurDivisor));
+                cw = Math.Min(cw, Math.Max(1, capW - pad * 2));
+                ch = Math.Min(ch, Math.Max(1, capH - pad * 2));
+                var cropped = new byte[cw * ch * 4];
+                for (int row = 0; row < ch; row++)
+                    Array.Copy(buf, ((row + pad) * capW + pad) * 4,
+                               cropped, row * cw * 4, cw * 4);
+                Blurred[geoKey] = (cropped, cw, ch);
             }
             return Tint(t, rect, geoKey);
         }
@@ -115,33 +123,23 @@ public static class AcrylicHelper
             if (!Blurred.TryGetValue(geoKey, out var src)) return null;
             var (buf, w, h) = src;
 
-            // Native Win11 flyouts: ~86% tint + heavy blur so the wallpaper only lends its colour
-            // to the frosted surface without legible detail, while white tiles stand out on top.
-            // Compact OSD / toast are more opaque (~92%) so their readout stays crisp on any wallpaper.
-            byte ta = t.Dark ? (t.Compact ? (byte)0xE8 : (byte)0xD8)
-                             : (t.Compact ? (byte)0xEB : (byte)0xDB);
-            byte tr = t.Dark ? (t.Compact ? (byte)0x2C : (byte)0x2A) : (t.Compact ? (byte)0xF3 : (byte)0xF5);
+            // Native Win11 flyouts: ~78% tint so the wallpaper colour shows through clearly without
+            // legible detail; compact OSD / toast ~85% so the readout stays crisp on any wallpaper.
+            // No 1px rim blending here — the crisp native border is drawn by the WPF card Border.
+            byte ta = t.Dark ? (t.Compact ? (byte)0xD8 : (byte)0xCC)
+                             : (t.Compact ? (byte)0xD8 : (byte)0xC8);
+            byte tr = t.Dark ? (t.Compact ? (byte)0x2A : (byte)0x28) : (t.Compact ? (byte)0xF8 : (byte)0xF7);
             int inv = 255 - ta;
-            int rimA = t.Dark ? 0x1A : 0x70;
-            int grain = t.Dark ? 3 : 2;
+            int grain = t.Dark ? 2 : 1;
             var outBuf = new byte[w * h * 4];
             for (int row = 0; row < h; row++)
             for (int col = 0; col < w; col++)
             {
                 int i = (row * w + col) * 4;
                 int n = (((row * 73856093) ^ (col * 19349663)) & 7) - 3;
-                int b = (buf[i] * inv + tr * ta) / 255 + n * grain / 4;
-                int g = (buf[i + 1] * inv + tr * ta) / 255 + n * grain / 4;
-                int r = (buf[i + 2] * inv + tr * ta) / 255 + n * grain / 4;
-                if (row == 0 || row == h - 1 || col == 0 || col == w - 1)
-                {
-                    b = (b * (255 - rimA) + 255 * rimA) / 255;
-                    g = (g * (255 - rimA) + 255 * rimA) / 255;
-                    r = (r * (255 - rimA) + 255 * rimA) / 255;
-                }
-                outBuf[i] = (byte)Math.Clamp(b, 0, 255);
-                outBuf[i + 1] = (byte)Math.Clamp(g, 0, 255);
-                outBuf[i + 2] = (byte)Math.Clamp(r, 0, 255);
+                outBuf[i] = (byte)Math.Clamp((buf[i] * inv + tr * ta) / 255 + n * grain / 4, 0, 255);
+                outBuf[i + 1] = (byte)Math.Clamp((buf[i + 1] * inv + tr * ta) / 255 + n * grain / 4, 0, 255);
+                outBuf[i + 2] = (byte)Math.Clamp((buf[i + 2] * inv + tr * ta) / 255 + n * grain / 4, 0, 255);
                 outBuf[i + 3] = 255;
             }
             var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, outBuf, w * 4);
@@ -205,7 +203,7 @@ public static class AcrylicHelper
         }
     }
 
-    private static (byte[] Buf, int W, int H)? CaptureScreen(int x, int y, int w, int h)
+    private static (byte[] Buf, int W, int H)? CaptureScreen(int x, int y, int w, int h, int divisor)
     {
         if (w <= 0 || h <= 0) return null;
         var primary = System.Windows.Forms.Screen.PrimaryScreen;
@@ -216,16 +214,26 @@ public static class AcrylicHelper
         w = Math.Min(w, vw - x);
         h = Math.Min(h, vh - y);
         if (w <= 0 || h <= 0) return null;
-        using var bmp = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (var g = System.Drawing.Graphics.FromImage(bmp))
+
+        int cw = Math.Max(1, (w + divisor - 1) / divisor);
+        int ch = Math.Max(1, (h + divisor - 1) / divisor);
+        using var full = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = System.Drawing.Graphics.FromImage(full))
             g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h));
-        var data = bmp.LockBits(new System.Drawing.Rectangle(0, 0, w, h),
+        using var bmp = new System.Drawing.Bitmap(cw, ch, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+            g.DrawImage(full, new System.Drawing.Rectangle(0, 0, cw, ch),
+                        new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.GraphicsUnit.Pixel);
+        }
+        var data = bmp.LockBits(new System.Drawing.Rectangle(0, 0, cw, ch),
             System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         try
         {
-            var buf = new byte[Math.Abs(data.Stride) * h];
+            var buf = new byte[Math.Abs(data.Stride) * ch];
             Marshal.Copy(data.Scan0, buf, 0, buf.Length);
-            return (buf, w, h);
+            return (buf, cw, ch);
         }
         finally { bmp.UnlockBits(data); }
     }

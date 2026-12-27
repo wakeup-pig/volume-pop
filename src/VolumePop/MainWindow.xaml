@@ -32,7 +32,8 @@
       </Grid.RenderTransform>
       <local:NineSliceShadow/>
       <!-- ============ card ============ -->
-      <Border x:Name="Card" Margin="24,24,24,12" Background="{DynamicResource CardBrush}" CornerRadius="9">
+      <Border x:Name="Card" Margin="24,24,24,12" Background="{DynamicResource CardBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="9">
 
       <Grid ClipToBounds="True">
         <!-- ============ main panel ============ -->
@@ -392,7 +393,9 @@
     <!-- ============ device dropdown (always opens upward) ============ -->
     <Popup x:Name="DevicePopup" Placement="Top" AllowsTransparency="True" StaysOpen="True"
            PopupAnimation="None" VerticalOffset="-6" Closed="DevicePopup_Closed">
-      <Border x:Name="MenuBorder" Background="{DynamicResource CardBrush}" CornerRadius="8" Padding="0,4" Margin="10" Opacity="0">
+      <Border x:Name="MenuBorder" Background="{DynamicResource CardBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+              CornerRadius="8" Padding="0,4" Margin="10" Opacity="0">
         <Border.RenderTransform>
           <TranslateTransform x:Name="MenuSlide" Y="0"/>
         </Border.RenderTransform>
