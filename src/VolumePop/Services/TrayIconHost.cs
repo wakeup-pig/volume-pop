@@ -58,6 +58,9 @@ public sealed class TrayIconHost : IDisposable
     /// <summary>Raised on a real mouse click outside the tray icon and the flyout (immediate dismissal).</summary>
     public event Action? OutsideClick;
 
+    /// <summary>Raised on tray-icon button-down, before focus changes, so rapid clicks are never lost.</summary>
+    public event Action? TrayPointerDown;
+
     /// <summary>Set by App so the global mouse hook knows the flyout's screen rectangle (physical px).</summary>
     public Func<int, int, bool>? IsInsidePanel;
 
@@ -248,6 +251,10 @@ public sealed class TrayIconHost : IDisposable
             try
             {
                 var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                if (wParam == (IntPtr)0x0201 && IsOverIcon(info.pt))
+                {
+                    try { TrayPointerDown?.Invoke(); } catch { }
+                }
                 // Only a click on the desktop / taskbar dismisses immediately. Clicking another app
                 // (e.g. Windows Settings while changing the accent colour) goes through Deactivated's
                 // deferred close so a theme broadcast can cancel it and keep the flyout open.

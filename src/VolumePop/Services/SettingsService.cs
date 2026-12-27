@@ -21,9 +21,9 @@ public enum TrayMiddleAction
 
 public class AppSettings
 {
-    /// <summary>7 = middle-click action adds "switch to next input device".</summary>
+    /// <summary>8 = adds hotkeys for panel, speaker mute and microphone mute.</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-    public const int CurrentSchemaVersion = 7;
+    public const int CurrentSchemaVersion = 8;
 
     public bool AutoStart { get; set; } = true;
     public bool HideSystemSounds { get; set; } = true;
@@ -43,6 +43,12 @@ public class AppSettings
     public string? OutputHotkey { get; set; }
     /// <summary>Global hotkey ("mods:vk") that switches to the next input device; null = unset.</summary>
     public string? InputHotkey { get; set; }
+    /// <summary>Global hotkey that shows / toggles the volume flyout; null = unset.</summary>
+    public string? PanelHotkey { get; set; }
+    /// <summary>Global hotkey that toggles speaker mute; null = unset.</summary>
+    public string? SpeakerMuteHotkey { get; set; }
+    /// <summary>Global hotkey that toggles microphone mute; null = unset.</summary>
+    public string? MicMuteHotkey { get; set; }
 
     /// <summary>Desktop / Start-menu shortcuts were created for <see cref="ShortcutExe"/>.</summary>
     public bool ShortcutsCreated { get; set; }

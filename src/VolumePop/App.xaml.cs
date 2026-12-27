@@ -92,10 +92,17 @@ public partial class App : Application
         if (_tray == null || _window == null) return;
         try
         {
-            _tray.UnregisterHotkey(1);
-            _tray.UnregisterHotkey(2);
-            if (HotkeySpec.Parse(_window.OutputHotkey) is { } o) _tray.RegisterHotkey(1, o.Modifiers, o.VirtualKey);
-            if (HotkeySpec.Parse(_window.InputHotkey) is { } i) _tray.RegisterHotkey(2, i.Modifiers, i.VirtualKey);
+            var specs = new[]
+            {
+                _window.OutputHotkey, _window.InputHotkey, _window.PanelHotkey,
+                _window.SpeakerMuteHotkey, _window.MicMuteHotkey
+            };
+            for (int id = 1; id <= specs.Length; id++)
+            {
+                _tray.UnregisterHotkey(id);
+                if (HotkeySpec.Parse(specs[id - 1]) is { } h)
+                    _tray.RegisterHotkey(id, h.Modifiers, h.VirtualKey);
+            }
         }
         catch { }
     }
@@ -104,8 +111,14 @@ public partial class App : Application
     {
         try
         {
-            if (id == 1) _window?.SwitchToNextOutput();
-            else if (id == 2) _window?.SwitchToNextInput();
+            switch (id)
+            {
+                case 1: _window?.SwitchToNextOutput(); break;
+                case 2: _window?.SwitchToNextInput(); break;
+                case 3: _window?.ToggleFromTray(); break;
+                case 4: _window?.ToggleSpeakerMuteFromTray(); break;
+                case 5: _window?.ToggleMicMuteFromTray(); break;
+            }
         }
         catch { }
     }
@@ -113,6 +126,7 @@ public partial class App : Application
     private void CreateTray()
     {
         _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
+        _tray.TrayPointerDown += () => _window?.NoteTrayPointerDown();
         _tray.LeftClick += () => _window?.ToggleFromTray();
         _tray.RightClick += ShowTrayMenu;
         _tray.ThemeChanged += QueueThemeRefresh;
@@ -335,7 +349,7 @@ public partial class App : Application
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
             {
                 _themeQueued = 0;
-                try { ThemeManager.Apply(); } catch { }
+                try { ThemeManager.Apply(); AcrylicHelper.ClearCache(); } catch { }
                 try
                 {
                     bool light = ThemeManager.SystemUsesLightTaskbar();

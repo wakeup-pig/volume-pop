@@ -17,8 +17,8 @@ public partial class MainWindow : Window
     // The card slides its full height up from behind the taskbar edge (and back down again), like
     // the native Wi-Fi / volume flyout; SlideExtra keeps the shadow fully outside the window.
     private const double SlideExtra = 11;
-    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(400);
-    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(260);
+    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(210);
     private static readonly TimeSpan PageHeightDuration = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan PageHeightBackDuration = TimeSpan.FromMilliseconds(280);
 
@@ -49,6 +49,9 @@ public partial class MainWindow : Window
 
     public string? OutputHotkey => _settings.Current.OutputHotkey;
     public string? InputHotkey => _settings.Current.InputHotkey;
+    public string? PanelHotkey => _settings.Current.PanelHotkey;
+    public string? SpeakerMuteHotkey => _settings.Current.SpeakerMuteHotkey;
+    public string? MicMuteHotkey => _settings.Current.MicMuteHotkey;
 
     public bool OsdVisible => _osd.IsVisible;
 
@@ -75,13 +78,15 @@ public partial class MainWindow : Window
     private FrameworkElement? _menuAnchor;
     private string? _lastSpkName, _lastMicName, _lastSpkTip, _lastMicTip;
     private bool? _lastSpkMuted, _lastMicMuted;
-    private int _hotkeyCapture; // 0 none, 1 output hotkey box, 2 input hotkey box
+    private int _hotkeyCapture; // 0 none, 1..5 = hotkey slot id
 
     // flyout open/close state + animation generation (so stale Completed callbacks are ignored)
     private bool _isOpen;
     private bool _closing;
     private int _animGen;
-    private long _lastAutoHideTick = long.MinValue / 2;
+    private long _lastTrayClickTick = long.MinValue / 2;
+    private long _openUntil;
+    private DispatcherTimer? _trimTimer;
 
     private bool _settingsShown;
     private int _pageGen;
@@ -100,6 +105,9 @@ public partial class MainWindow : Window
 
     private void ScheduleDeactivateHide()
     {
+        // A tray click momentarily deactivates this window before the click event arrives; never
+        // start a delayed close that could race with a rapid open/close click sequence.
+        if (Environment.TickCount64 - _lastTrayClickTick < 350) return;
         if (_deactivateTimer == null)
         {
             _deactivateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
@@ -147,14 +155,10 @@ public partial class MainWindow : Window
         public bool Dragging { get; set; }
         public bool Applied { get; set; }
         public bool? MutedVisual { get; set; }
-        // Live output meter drawn over the slider track while the app is producing sound:
-        // each side is a soft halo + luminous core segment (no bright head / dot).
-        public required FrameworkElement PeakLeft { get; init; }
-        public required FrameworkElement PeakRight { get; init; }
+        // Live output meter: one continuous soft halo + luminous core behind the slider thumb.
+        public required FrameworkElement PeakBand { get; init; }
         public double Peak { get; set; }
-        public double PeakLeftW { get; set; } = -1;
-        public double PeakRightW { get; set; } = -1;
-        public double PeakRightX { get; set; } = -1;
+        public double PeakW { get; set; } = -1;
         public double PeakOpacity { get; set; } = -1;
         public int QuietTicks { get; set; }
     }
@@ -371,33 +375,44 @@ public partial class MainWindow : Window
     public void ShowNearTray(bool showSettings = false)
     {
         _deactivateTimer?.Stop();
+        _trimTimer?.Stop();
         _osd.CloseNow(); // big panel outranks the medium OSD
         if (!showSettings) HideDeviceToast(); // main page visible: no device-switch toast
         _sizeGen++;
         ThemeManager.Apply();
+        // Refresh live sessions BEFORE measuring the page height: otherwise SnapPage measures the
+        // previous row count and a trailing height glide leaves blank space or clips the device row.
+        Refresh(force: true);
         SnapPage(showSettings);
+        _openUntil = Environment.TickCount64 + (long)OpenDuration.TotalMilliseconds + 80;
 
         _animGen++;
         int gen = _animGen;
         _closing = false;
         _isOpen = true;
 
-        // Read live volumes before the first frame is rendered, so opening never flashes 0 %.
-        Refresh(force: true);
-
         bool wasVisible = IsVisible;
         double currentY = CardSlide.Y; // animated value, if a close was still in flight
+        double currentOpacity = Opacity;
         CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        BeginAnimation(OpacityProperty, null);
 
         if (!wasVisible)
         {
             // The window always sits at its final spot (bottom edge on the taskbar's top edge) and
             // is already tall enough for both pages. The card starts translated a full stage height
             // below that edge and rises while the window clips it.
-            BeginAnimation(OpacityProperty, null);
             Opacity = 0;
             CardSlide.Y = 3000;
             Reposition();
+            // Capture the desktop BEFORE showing this window so the acrylic backdrop never grabs
+            // the card itself. The brush is cached by geometry/theme for zero per-frame cost.
+            double cardW = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
+            double cardH = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
+            double stageTop = Top + (Height - Stage.Height);
+            AcrylicHelper.Apply(Card, "card",
+                new Rect(Left + Card.Margin.Left, stageTop + Card.Margin.Top, cardW, cardH),
+                ThemeManager.IsDark);
             Show();
             UpdateLayout();
             CardSlide.Y = SlideDistance();
@@ -405,14 +420,16 @@ public partial class MainWindow : Window
         }
         else
         {
+            // Reversing a close in flight: keep its current position/opacity so there is no flash.
             CardSlide.Y = currentY;
+            Opacity = currentOpacity;
             Reposition();
         }
 
         Activate();
         Topmost = true;
 
-        double from = wasVisible ? currentY : CardSlide.Y;
+        double from = CardSlide.Y;
         var slide = new DoubleAnimation(from, 0, OpenDuration)
         {
             // Fast lift-off followed by a long soft landing, like the native taskbar flyouts
@@ -427,7 +444,7 @@ public partial class MainWindow : Window
         CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
 
         // The surface fades in while it rises so the leading edge never pops in as a hard line.
-        var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(210))
+        var fade = new DoubleAnimation(Opacity, 1, TimeSpan.FromMilliseconds(150))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         };
@@ -444,17 +461,14 @@ public partial class MainWindow : Window
         else StartPeakLoop();
     }
 
+    /// <summary>Called from the low-level mouse hook on tray-icon press, before focus changes.</summary>
+    public void NoteTrayPointerDown() => _lastTrayClickTick = Environment.TickCount64;
+
     public void ToggleFromTray()
     {
-        if (_isOpen)
-        {
-            HidePanel();
-            return;
-        }
-        // Clicking the tray icon deactivates the flyout right before this event arrives
-        // (which already started the close); treat that click as "close", not "open again".
-        if (Environment.TickCount64 - _lastAutoHideTick < 280) return;
-        ShowNearTray();
+        _lastTrayClickTick = Environment.TickCount64;
+        if (_isOpen) HidePanel();
+        else ShowNearTray();
     }
 
     /// <summary>Immediate dismissal for a real click outside the flyout and tray icon.</summary>
@@ -517,6 +531,16 @@ public partial class MainWindow : Window
         _audio.SetMute(dev, muted);
         if (IsVisible) Refresh();
         ShowOsd(v, muted);
+    }
+
+    public void ToggleMicMuteFromTray()
+    {
+        var dev = _audio.DefaultInput();
+        if (dev == null) return;
+        bool? m = _audio.TryGetMute(dev);
+        if (!m.HasValue) return;
+        _audio.SetMute(dev, !m.Value);
+        if (IsVisible) Refresh();
     }
 
     /// <summary>Action chosen in settings for a middle click on the tray icon.</summary>
@@ -648,7 +672,6 @@ public partial class MainWindow : Window
         }
 
         _isOpen = false;
-        _lastAutoHideTick = Environment.TickCount64;
         CloseDeviceMenu(animate: false);
         HideConfirm();
         _sizeGen++;
@@ -677,9 +700,9 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
         };
-        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(230))
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160))
         {
-            BeginTime = TimeSpan.FromMilliseconds(70),
+            BeginTime = TimeSpan.FromMilliseconds(45),
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
         fade.Completed += (_, _) =>
@@ -708,17 +731,31 @@ public partial class MainWindow : Window
         StopPeakLoop();
         Hide();
 
-        // give the memory back to Windows while living quietly in the tray
-        try
+        // Give memory back only once the flyout stays closed: doing this on every hide stuttered
+        // during rapid open/close clicking.
+        _trimTimer?.Stop();
+        _trimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(4000) };
+        _trimTimer.Tick += (_, _) =>
         {
-            GC.Collect();
-            NativeMethods.EmptyWorkingSet(NativeMethods.GetCurrentProcess());
-        }
-        catch { }
+            _trimTimer.Stop();
+            if (_isOpen || _closing || IsVisible) return;
+            try
+            {
+                GC.Collect();
+                NativeMethods.EmptyWorkingSet(NativeMethods.GetCurrentProcess());
+            }
+            catch { }
+        };
+        _trimTimer.Start();
     }
+
+    private static bool IsDown(int vk) => (NativeMethods.GetKeyState(vk) & 0x8000) != 0;
 
     private static class NativeMethods
     {
+        [DllImport("user32.dll")]
+        public static extern short GetKeyState(int nVirtKey);
+
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
 
@@ -999,6 +1036,16 @@ public partial class MainWindow : Window
         _mainHeight = to;
         double from = Stage.ActualHeight;
         if (Math.Abs(to - from) < 0.6) return;
+        // During the slide-in the card is off-screen / partially revealed, so snapping the height
+        // is invisible and avoids a competing height animation that could leave blank space below
+        // the device row.
+        if (Environment.TickCount64 < _openUntil)
+        {
+            _sizeGen++;
+            Stage.BeginAnimation(HeightProperty, null);
+            Stage.Height = to;
+            return;
+        }
         int gen = ++_sizeGen;
         Stage.BeginAnimation(HeightProperty, null);
         Stage.Height = from;
@@ -1090,52 +1137,30 @@ public partial class MainWindow : Window
 
         double travel = w - 18;
         if (travel <= 0) return;
-        const double startX = 9;
-        double peakX = startX + p * travel;
-        double thumbX = startX + Math.Clamp(row.Slider.Value, 0, 100) / 100.0 * travel;
-        double thumbL = thumbX - 9;
-        double thumbR = thumbX + 9;
-        double leftW = Math.Max(0, Math.Min(peakX, thumbL) - startX);
-        double rightX = Math.Max(thumbR, startX);
-        double rightW = Math.Max(0, peakX - rightX);
+        double bandW = Math.Max(0, p * travel);
 
         // Low levels glow a little softer, loud ones a touch brighter.
         double op = 0.5 + 0.5 * Math.Min(1.0, p / 0.78);
         if (Math.Abs(op - row.PeakOpacity) > 0.015)
         {
             row.PeakOpacity = op;
-            row.PeakLeft.Opacity = op;
-            row.PeakRight.Opacity = op;
+            row.PeakBand.Opacity = op;
         }
 
-        if (Math.Abs(leftW - row.PeakLeftW) > 0.4)
+        if (Math.Abs(bandW - row.PeakW) > 0.4)
         {
-            row.PeakLeftW = leftW;
-            row.PeakLeft.Width = leftW;
-            row.PeakLeft.Visibility = leftW > 0.5 ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (Math.Abs(rightW - row.PeakRightW) > 0.4 || Math.Abs(rightX - row.PeakRightX) > 0.4)
-        {
-            row.PeakRightW = rightW;
-            row.PeakRightX = rightX;
-            row.PeakRight.Width = rightW;
-            row.PeakRight.Margin = new Thickness(rightX, 0, 0, 0);
-            row.PeakRight.Visibility = rightW > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+            row.PeakW = bandW;
+            row.PeakBand.Width = bandW;
+            row.PeakBand.Visibility = bandW > 0.5 ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
     private static void HidePeak(AppRow row)
     {
-        if (row.PeakLeftW != 0)
+        if (row.PeakW != 0)
         {
-            row.PeakLeftW = 0;
-            row.PeakLeft.Visibility = Visibility.Collapsed;
-        }
-        if (row.PeakRightW != 0 || row.PeakRightX != 0)
-        {
-            row.PeakRightW = 0;
-            row.PeakRightX = 0;
-            row.PeakRight.Visibility = Visibility.Collapsed;
+            row.PeakW = 0;
+            row.PeakBand.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -1175,6 +1200,7 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Height = 26,
             Width = 0,
+            Margin = new Thickness(9, 0, 0, 0),
             Visibility = Visibility.Collapsed
         };
         var glow = new Border
@@ -1306,6 +1332,21 @@ public partial class MainWindow : Window
         Grid.SetColumn(iconBtn, 0);
         root.Children.Add(iconBtn);
 
+        // Live output light band: one continuous soft halo + luminous core behind the slider
+        // thumb (added before the slider so the knob stays crisp and there is no gap in the middle).
+        var peakLayer = new Grid
+        {
+            Margin = new Thickness(14, 0, 6, 0),
+            Height = 26,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            ClipToBounds = true
+        };
+        var peakBand = MakePeakSegment();
+        peakLayer.Children.Add(peakBand);
+        Grid.SetColumn(peakLayer, 1);
+        root.Children.Add(peakLayer);
+
         // ---- slider ----
         var slider = new Slider
         {
@@ -1319,23 +1360,6 @@ public partial class MainWindow : Window
         };
         Grid.SetColumn(slider, 1);
         root.Children.Add(slider);
-
-        // Live output light band: a soft translucent halo + luminous core segment that follows
-        // the app's output level, split around the thumb so it never covers the knob. No bright
-        // head / dot — the tip simply fades into the halo.
-        var peakLayer = new Grid
-        {
-            Margin = new Thickness(14, 0, 6, 0),
-            Height = 26,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false
-        };
-        var peakLeft = MakePeakSegment();
-        var peakRight = MakePeakSegment();
-        peakLayer.Children.Add(peakLeft);
-        peakLayer.Children.Add(peakRight);
-        Grid.SetColumn(peakLayer, 1);
-        root.Children.Add(peakLayer);
 
         // ---- percentage ----
         var pct = new TextBlock
@@ -1361,8 +1385,7 @@ public partial class MainWindow : Window
             IconBadge = badge,
             Slider = slider,
             Pct = pct,
-            PeakLeft = peakLeft,
-            PeakRight = peakRight,
+            PeakBand = peakBand,
             Session = s.Control,
             Controls = s.Controls
         };
@@ -1765,6 +1788,11 @@ public partial class MainWindow : Window
         MenuBorder.BeginAnimation(OpacityProperty, null);
         MenuSlide.Y = 10;
         MenuBorder.Opacity = 0;
+        double cW = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
+        double cH = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
+        double sTop = Top + (Height - Stage.Height);
+        AcrylicHelper.Apply(MenuBorder, "card",
+            new Rect(Left + Card.Margin.Left, sTop + Card.Margin.Top, cW, cH), ThemeManager.IsDark);
         DevicePopup.IsOpen = true;
 
         var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
@@ -2141,25 +2169,37 @@ public partial class MainWindow : Window
         }
     }
 
+    /* ================= global hotkeys (5 slots) ================= */
+
+    private (Button Box, TextBlock Text, Func<string?> Get, Action<string?> Set)[] HotkeySlots => new (Button, TextBlock, Func<string?>, Action<string?>)[]
+    {
+        (OutputHotkeyBox, OutputHotkeyText, () => _settings.Current.OutputHotkey, v => _settings.Current.OutputHotkey = v),
+        (InputHotkeyBox, InputHotkeyText, () => _settings.Current.InputHotkey, v => _settings.Current.InputHotkey = v),
+        (PanelHotkeyBox, PanelHotkeyText, () => _settings.Current.PanelHotkey, v => _settings.Current.PanelHotkey = v),
+        (SpeakerMuteHotkeyBox, SpeakerMuteHotkeyText, () => _settings.Current.SpeakerMuteHotkey, v => _settings.Current.SpeakerMuteHotkey = v),
+        (MicMuteHotkeyBox, MicMuteHotkeyText, () => _settings.Current.MicMuteHotkey, v => _settings.Current.MicMuteHotkey = v),
+    };
+
     /// <summary>Right-click on a hotkey box resets it to 未设置 immediately (no confirmation).</summary>
     private void HotkeyBox_RightClick(object sender, MouseButtonEventArgs e)
     {
         if (!_settingsShown) return;
         e.Handled = true;
-        int which = ReferenceEquals(sender, InputHotkeyBox) ? 2 : 1;
+        int which = Array.FindIndex(HotkeySlots, s => ReferenceEquals(sender, s.Box)) + 1;
+        if (which <= 0) return;
         if (_hotkeyCapture == which)
         {
             _hotkeyCapture = 0;
             UpdateHotkeyTexts();
         }
-        bool has = which == 1 ? _settings.Current.OutputHotkey != null : _settings.Current.InputHotkey != null;
-        if (has) SaveHotkey(which, null);
+        if (HotkeySlots[which - 1].Get() != null) SaveHotkey(which, null);
     }
-
-    /* ================= hotkeys (switch output / input device) ================= */
 
     private void OutputHotkeyBox_Click(object sender, RoutedEventArgs e) => ToggleHotkeyCapture(1);
     private void InputHotkeyBox_Click(object sender, RoutedEventArgs e) => ToggleHotkeyCapture(2);
+    private void PanelHotkeyBox_Click(object sender, RoutedEventArgs e) => ToggleHotkeyCapture(3);
+    private void SpeakerMuteHotkeyBox_Click(object sender, RoutedEventArgs e) => ToggleHotkeyCapture(4);
+    private void MicMuteHotkeyBox_Click(object sender, RoutedEventArgs e) => ToggleHotkeyCapture(5);
 
     private void ToggleHotkeyCapture(int which)
     {
@@ -2170,18 +2210,13 @@ public partial class MainWindow : Window
 
     private void UpdateHotkeyTexts()
     {
-        if (OutputHotkeyText == null || InputHotkeyText == null) return;
-        OutputHotkeyText.Text = _hotkeyCapture == 1 ? "请按下快捷键…" : HotkeySpec.Format(_settings.Current.OutputHotkey);
-        InputHotkeyText.Text = _hotkeyCapture == 2 ? "请按下快捷键…" : HotkeySpec.Format(_settings.Current.InputHotkey);
-        if (OutputHotkeyBox != null)
+        if (PanelHotkeyText == null) return;
+        for (int i = 0; i < HotkeySlots.Length; i++)
         {
-            if (_hotkeyCapture == 1) OutputHotkeyBox.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            else OutputHotkeyBox.SetResourceReference(Border.BorderBrushProperty, "SetBorderBrush");
-        }
-        if (InputHotkeyBox != null)
-        {
-            if (_hotkeyCapture == 2) InputHotkeyBox.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            else InputHotkeyBox.SetResourceReference(Border.BorderBrushProperty, "SetBorderBrush");
+            var slot = HotkeySlots[i];
+            slot.Text.Text = _hotkeyCapture == i + 1 ? "请按下快捷键…" : HotkeySpec.Format(slot.Get());
+            slot.Box.SetResourceReference(Border.BorderBrushProperty,
+                _hotkeyCapture == i + 1 ? "AccentBrush" : "SetBorderBrush");
         }
     }
 
@@ -2195,24 +2230,24 @@ public partial class MainWindow : Window
             or Key.LWin or Key.RWin or Key.Apps or Key.None or Key.ImeProcessed or Key.DeadCharProcessed)
             return true;
 
-        var modsWpf = Keyboard.Modifiers;
-        if (key == Key.Escape && modsWpf == ModifierKeys.None)
+        // Read physical modifier state directly: WPF's Keyboard.Modifiers can lag behind synthetic
+        // or fast keyboard input and drop the first combo after a hotkey box is armed.
+        uint mods = 0;
+        if (IsDown(0x11) || IsDown(0xA2) || IsDown(0xA3)) mods |= HotkeySpec.ModCtrl;
+        if (IsDown(0x12) || IsDown(0xA4) || IsDown(0xA5)) mods |= HotkeySpec.ModAlt;
+        if (IsDown(0x10) || IsDown(0xA0) || IsDown(0xA1)) mods |= HotkeySpec.ModShift;
+        if (IsDown(0x5B) || IsDown(0x5C)) mods |= HotkeySpec.ModWin;
+        if (key == Key.Escape && mods == 0)
         {
             _hotkeyCapture = 0;
             UpdateHotkeyTexts();
             return true;
         }
-        if ((key == Key.Back || key == Key.Delete) && modsWpf == ModifierKeys.None)
+        if ((key == Key.Back || key == Key.Delete) && mods == 0)
         {
             SaveHotkey(_hotkeyCapture, null);
             return true;
         }
-
-        uint mods = 0;
-        if ((modsWpf & ModifierKeys.Control) != 0) mods |= HotkeySpec.ModCtrl;
-        if ((modsWpf & ModifierKeys.Alt) != 0) mods |= HotkeySpec.ModAlt;
-        if ((modsWpf & ModifierKeys.Shift) != 0) mods |= HotkeySpec.ModShift;
-        if ((modsWpf & ModifierKeys.Windows) != 0) mods |= HotkeySpec.ModWin;
         bool fnKey = key >= Key.F1 && key <= Key.F24;
         if (mods == 0 && !fnKey) return true; // a modifier (or a function key) is required
 
@@ -2226,18 +2261,14 @@ public partial class MainWindow : Window
 
     private void SaveHotkey(int which, HotkeySpec? spec)
     {
+        if (which < 1 || which > HotkeySlots.Length) return;
         string? text = spec?.Serialize();
-        var cur = _settings.Current;
-        if (which == 1)
-        {
-            if (text != null && string.Equals(text, cur.InputHotkey, StringComparison.Ordinal)) cur.InputHotkey = null;
-            cur.OutputHotkey = text;
-        }
-        else
-        {
-            if (text != null && string.Equals(text, cur.OutputHotkey, StringComparison.Ordinal)) cur.OutputHotkey = null;
-            cur.InputHotkey = text;
-        }
+        // A combo can only belong to one action: clear any conflicting slot first.
+        if (text != null)
+            for (int i = 0; i < HotkeySlots.Length; i++)
+                if (i != which - 1 && string.Equals(text, HotkeySlots[i].Get(), StringComparison.Ordinal))
+                    HotkeySlots[i].Set(null);
+        HotkeySlots[which - 1].Set(text);
         _settings.Save();
         _hotkeyCapture = 0;
         UpdateHotkeyTexts();

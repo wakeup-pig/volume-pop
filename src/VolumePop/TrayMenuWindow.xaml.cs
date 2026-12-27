@@ -54,19 +54,21 @@ public partial class TrayMenuWindow : Window
     public void ShowNearTray()
     {
         ThemeManager.Apply();
-        Show();
-        UpdateLayout();
-
+        // Measure and place BEFORE showing: no post-Show window move, and the acrylic capture
+        // sees the desktop rather than this menu.
+        Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double w = DesiredSize.Width > 0 ? DesiredSize.Width : 148;
+        double h = DesiredSize.Height > 0 ? DesiredSize.Height : 128;
         var wa = SystemParameters.WorkArea;
-        double w = ActualWidth > 0 ? ActualWidth : Width;
-        double h = ActualHeight > 0 ? ActualHeight : 0;
         GetCursorPos(out var pt);
 
-        // Sit right above the taskbar near the pointer, fully on screen.
         double left = Math.Clamp(pt.X - w / 2.0, wa.Left + 8, wa.Right - w - 8);
         double top = wa.Bottom - h - 10;
         Left = Math.Round(left);
         Top = Math.Round(top);
+        AcrylicHelper.Apply(MenuCard, "traymenu",
+            new Rect(Left + 12, Top + 12, Math.Max(8, w - 24), Math.Max(8, h - 24)), ThemeManager.IsDark);
+        Show();
 
         Activate();
         _ready = true;

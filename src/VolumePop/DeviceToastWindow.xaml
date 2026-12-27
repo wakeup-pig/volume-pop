@@ -22,7 +22,7 @@
        Same surface and palette as the volume OSD (light in light mode, native dark #2C2C2C in
        dark mode) so both read as one family: just the device glyph and its name. -->
   <Grid Margin="8" IsHitTestVisible="False">
-    <Border Height="42"
+    <Border x:Name="ToastCard" Height="42"
             Background="{DynamicResource OsdBrush}"
             CornerRadius="8">
       <Border.RenderTransform>

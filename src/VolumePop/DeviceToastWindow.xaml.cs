@@ -61,6 +61,9 @@ public partial class DeviceToastWindow : Window
             Slide.Y = 22;
             Left = Math.Round(left);
             Top = Math.Round(wa.Bottom - Height - 2);
+            AcrylicHelper.Apply(ToastCard, "toast",
+                new Rect(Left + 8, Top + 8, Math.Max(8, Width - 16), Math.Max(8, Height - 16)),
+                ThemeManager.IsDark, compact: true);
             Show();
 
             BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))

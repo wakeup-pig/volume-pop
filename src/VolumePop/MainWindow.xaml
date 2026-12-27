@@ -36,7 +36,7 @@
 
       <Grid ClipToBounds="True">
         <!-- ============ main panel ============ -->
-        <Border x:Name="MainPanel" Background="{DynamicResource CardBrush}" CornerRadius="9">
+        <Border x:Name="MainPanel" Background="Transparent" CornerRadius="9">
           <Border.RenderTransform>
             <TranslateTransform x:Name="MainSlide" X="0"/>
           </Border.RenderTransform>
@@ -139,7 +139,7 @@
           </StackPanel>
         </Border>
         <!-- ============ settings panel (horizontal icon nav + fixed-height panes) ============ -->
-        <Border x:Name="SettingsPanel" Background="{DynamicResource CardBrush}" CornerRadius="9"
+        <Border x:Name="SettingsPanel" Background="Transparent" CornerRadius="9"
                 Visibility="Collapsed" Opacity="0">
           <Border.RenderTransform>
             <TranslateTransform x:Name="SettingsSlide" X="0"/>
@@ -209,7 +209,7 @@
 
           <!-- Fixed-height page area (tallest pane = 托盘). Switching tabs only fades / slides the
                content inside this locked box, so the card height never changes. -->
-          <Grid x:Name="SettingsPanes" Height="192" ClipToBounds="True" Margin="0">
+          <Grid x:Name="SettingsPanes" Height="226" ClipToBounds="True" Margin="0">
 
             <!-- ===== 通用 ===== -->
             <Grid x:Name="GeneralPane" Margin="14,10,12,6" Visibility="Visible">
@@ -291,7 +291,43 @@
               <StackPanel>
                 <Border Background="{DynamicResource SetCardBrush}" BorderBrush="{DynamicResource SetBorderBrush}" BorderThickness="1" CornerRadius="6">
                   <StackPanel>
-                    <Grid Height="42" Margin="12,0,11,0">
+                    <Grid Height="38" Margin="12,0,11,0">
+                      <TextBlock Text="调出音量调节页面" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                      <Button x:Name="PanelHotkeyBox" Style="{StaticResource HotkeyBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                              Click="PanelHotkeyBox_Click" PreviewMouseRightButtonUp="HotkeyBox_RightClick"
+                              ToolTip="点击后按下组合键（需含 Ctrl / Alt / Shift / Win，或 F1~F24）· 右键重置 · Esc 取消">
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="&#xE765;" FontFamily="{StaticResource GlyphFont}" FontSize="12" Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                          <TextBlock x:Name="PanelHotkeyText" Text="未设置" VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </Button>
+                    </Grid>
+                    <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
+                    <Grid Height="38" Margin="12,0,11,0">
+                      <TextBlock Text="静音扬声器" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                      <Button x:Name="SpeakerMuteHotkeyBox" Style="{StaticResource HotkeyBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                              Click="SpeakerMuteHotkeyBox_Click" PreviewMouseRightButtonUp="HotkeyBox_RightClick"
+                              ToolTip="点击后按下组合键（需含 Ctrl / Alt / Shift / Win，或 F1~F24）· 右键重置 · Esc 取消">
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="&#xE765;" FontFamily="{StaticResource GlyphFont}" FontSize="12" Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                          <TextBlock x:Name="SpeakerMuteHotkeyText" Text="未设置" VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </Button>
+                    </Grid>
+                    <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
+                    <Grid Height="38" Margin="12,0,11,0">
+                      <TextBlock Text="静音麦克风" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
+                      <Button x:Name="MicMuteHotkeyBox" Style="{StaticResource HotkeyBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                              Click="MicMuteHotkeyBox_Click" PreviewMouseRightButtonUp="HotkeyBox_RightClick"
+                              ToolTip="点击后按下组合键（需含 Ctrl / Alt / Shift / Win，或 F1~F24）· 右键重置 · Esc 取消">
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="&#xE765;" FontFamily="{StaticResource GlyphFont}" FontSize="12" Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                          <TextBlock x:Name="MicMuteHotkeyText" Text="未设置" VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </Button>
+                    </Grid>
+                    <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
+                    <Grid Height="38" Margin="12,0,11,0">
                       <TextBlock Text="切换输出设备" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <Button x:Name="OutputHotkeyBox" Style="{StaticResource HotkeyBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
                               Click="OutputHotkeyBox_Click" PreviewMouseRightButtonUp="HotkeyBox_RightClick"
@@ -303,7 +339,7 @@
                       </Button>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource SetLineBrush}" Margin="12,0"/>
-                    <Grid Height="42" Margin="12,0,11,0">
+                    <Grid Height="38" Margin="12,0,11,0">
                       <TextBlock Text="切换输入设备" FontSize="13.5" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center"/>
                       <Button x:Name="InputHotkeyBox" Style="{StaticResource HotkeyBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
                               Click="InputHotkeyBox_Click" PreviewMouseRightButtonUp="HotkeyBox_RightClick"

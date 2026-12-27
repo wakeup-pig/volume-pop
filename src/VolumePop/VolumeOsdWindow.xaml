@@ -23,7 +23,7 @@
        Follows the Windows theme (native dark surface #2C2C2C in dark mode) and the system accent
        colour for the fill, like the native readout. -->
   <Grid Margin="8" IsHitTestVisible="False">
-    <Border Height="47"
+    <Border x:Name="OsdCard" Height="47"
             Background="{DynamicResource OsdBrush}"
             CornerRadius="9">
       <Border.RenderTransform>

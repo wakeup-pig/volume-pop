@@ -78,6 +78,9 @@ public partial class VolumeOsdWindow : Window
             Slide.Y = 22;
             var wa = SystemParameters.WorkArea;
             Top = Math.Round(wa.Bottom - Height - 2);
+            AcrylicHelper.Apply(OsdCard, "osd",
+                new Rect(Left + 8, Top + 8, Math.Max(8, Width - 16), Math.Max(8, Height - 16)),
+                ThemeManager.IsDark, compact: true);
             Show();
             UpdateLayout();
             Fill.BeginAnimation(WidthProperty, null);
