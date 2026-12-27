@@ -6,7 +6,7 @@
 
     <!-- ============ palette (overridden at runtime by ThemeManager) ============ -->
     <SolidColorBrush x:Key="CardBrush" Color="#F9F9F9"/>
-    <SolidColorBrush x:Key="CardBorderBrush" Color="#18000000"/>
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#4A000000"/>
     <SolidColorBrush x:Key="InkBrush" Color="#1A1A1A"/>
     <SolidColorBrush x:Key="TrackBrush" Color="#8A8A8A"/>
     <SolidColorBrush x:Key="PctBrush" Color="#1A1A1A"/>
@@ -31,8 +31,15 @@
     <SolidColorBrush x:Key="SwitchOffBrush" Color="#C9C9CD"/>
     <SolidColorBrush x:Key="ThumbStrokeBrush" Color="#66000000"/>
     <SolidColorBrush x:Key="OsdBrush" Color="#A0FFFFFF"/>
-    <SolidColorBrush x:Key="OsdBorderBrush" Color="#20000000"/>
-    <SolidColorBrush x:Key="OsdInkBrush" Color="#1A1A1A"/>
+    <!-- Compact pills (wheel OSD + device-switch toast) and the device dropdown draw their own
+         native-style surface: opaque near-white fill + 1px hairline + soft downward shadow, with
+         the whole card carrying the translucency (Opacity < 1). That keeps the shadow from
+         darkening the translucent interior and avoids DWM's oversized acrylic shadow. -->
+    <SolidColorBrush x:Key="OsdSurfaceBrush" Color="#F7F7F7"/>
+    <SolidColorBrush x:Key="MenuSurfaceBrush" Color="#F5F5F5"/>
+    <SolidColorBrush x:Key="MenuBorderBrush" Color="#A3A3A3"/>
+    <SolidColorBrush x:Key="OsdBorderBrush" Color="#E3E3E3"/>
+    <SolidColorBrush x:Key="OsdInkBrush" Color="#000000"/>
     <SolidColorBrush x:Key="OsdTrackBrush" Color="#8A8A8A"/>
     <SolidColorBrush x:Key="OsdFillBrush" Color="#0067C0"/>
     <SolidColorBrush x:Key="LivePeakBrush" Color="#52A3E2"/>

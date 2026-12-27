@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="VolumePop"
         Width="156"
-        Height="58"
+        Height="62"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -21,29 +21,37 @@
   <!-- Compact bottom-right pill shown when the default speaker or microphone changes.
        Same surface and palette as the volume OSD (light in light mode, native dark #2C2C2C in
        dark mode) so both read as one family: just the device glyph and its name. -->
-  <Grid Margin="8" IsHitTestVisible="False">
-    <Border x:Name="ToastCard" Height="42"
-            Background="#01FFFFFF"
-            BorderBrush="{DynamicResource OsdBorderBrush}" BorderThickness="1"
-            CornerRadius="8">
-      <Border.RenderTransform>
+  <Grid Margin="8,2,8,18" IsHitTestVisible="False">
+    <!-- ToastLayer carries the 89 % translucency for the whole composited card (opaque fill +
+         hairline + soft shadow), so the shadow is never visible through the fill. -->
+    <Grid x:Name="ToastLayer" Opacity="0.89">
+      <Grid.RenderTransform>
         <TranslateTransform x:Name="Slide" Y="0"/>
-      </Border.RenderTransform>
-      <Grid Margin="12,0,10,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="15"/>
-          <ColumnDefinition Width="9"/>
-          <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-        <TextBlock x:Name="Glyph" Grid.Column="0" Text="&#xE767;"
-                   FontFamily="{StaticResource GlyphFont}" FontSize="14"
-                   Foreground="{DynamicResource OsdInkBrush}"
-                   HorizontalAlignment="Left" VerticalAlignment="Center"/>
-        <TextBlock x:Name="DeviceName" Grid.Column="2" Text="—"
-                   FontSize="13" FontWeight="Medium" Foreground="{DynamicResource OsdInkBrush}"
-                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                   TextWrapping="NoWrap"/>
-      </Grid>
-    </Border>
+      </Grid.RenderTransform>
+      <Border x:Name="ToastCard" Height="42" VerticalAlignment="Top"
+              Background="{DynamicResource OsdSurfaceBrush}"
+              BorderBrush="{DynamicResource OsdBorderBrush}" BorderThickness="1"
+              CornerRadius="8">
+        <!-- Same native-style compact shadow as the volume OSD. -->
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="14" ShadowDepth="6" Direction="270" Opacity="0.21" Color="#000000"/>
+        </Border.Effect>
+        <Grid Margin="12,0,10,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="15"/>
+            <ColumnDefinition Width="9"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <TextBlock x:Name="Glyph" Grid.Column="0" Text="&#xE767;"
+                     FontFamily="{StaticResource GlyphFont}" FontSize="14"
+                     Foreground="{DynamicResource OsdInkBrush}"
+                     HorizontalAlignment="Left" VerticalAlignment="Center"/>
+          <TextBlock x:Name="DeviceName" Grid.Column="2" Text="—"
+                     FontSize="13" FontWeight="Medium" Foreground="{DynamicResource OsdInkBrush}"
+                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                     TextWrapping="NoWrap"/>
+        </Grid>
+      </Border>
+    </Grid>
   </Grid>
 </Window>

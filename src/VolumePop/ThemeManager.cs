@@ -13,7 +13,7 @@ public static class ThemeManager
     private static readonly (string Key, string Light, string Dark)[] Palette =
     {
         ("CardBrush",        "#F9F9F9", "#282828"),
-        ("CardBorderBrush",  "#18000000", "#24FFFFFF"),
+        ("CardBorderBrush",  "#4A000000", "#26FFFFFF"),
         ("InkBrush",         "#1A1A1A", "#FFFFFF"),
         ("TrackBrush",       "#8A8A8A", "#9A9A9C"),
         ("PctBrush",         "#1A1A1A", "#FFFFFF"),
@@ -37,8 +37,13 @@ public static class ThemeManager
         ("SlotHoverBrush",   "#98FFFFFF", "#38FFFFFF"),
         ("SlotPressedBrush", "#68E8E8E8", "#44FFFFFF"),
         ("OsdBrush",         "#A0FFFFFF", "#14FFFFFF"),
-        ("OsdBorderBrush",   "#0A000000", "#1AFFFFFF"),
-        ("OsdInkBrush",      "#1A1A1A", "#FFFFFF"),
+        // Self-drawn surfaces (no DWM backdrop) for the compact pills and the device dropdown:
+        // opaque fill + whole-card Opacity, so the soft WPF shadow never shows through the fill.
+        ("OsdSurfaceBrush",  "#F7F7F7",   "#2A2A2A"),
+        ("MenuSurfaceBrush", "#F5F5F5",   "#242424"),
+        ("MenuBorderBrush",  "#A3A3A3",   "#4D4D4D"),
+        ("OsdBorderBrush",   "#E3E3E3",   "#454545"),
+        ("OsdInkBrush",      "#000000",   "#FFFFFF"),
         ("OsdTrackBrush",    "#8A8A8A", "#9A9A9C"),
         ("OsdFillBrush",     "#0067C0", "#4CC2FF"),
         ("LivePeakBrush",    "#52A3E2", "#8AD6FF"),

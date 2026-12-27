@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
@@ -134,9 +135,20 @@ public partial class App : Application
     private void CreateTray()
     {
         _tray = new TrayIconHost("VolumePop · 音量", IconHelper.TrayIcon(ThemeManager.SystemUsesLightTaskbar(), false, 0) ?? IconHelper.AppIcon());
-        _tray.TrayPointerDown += () => _window?.NoteTrayPointerDown();
+        _tray.TrayPointerDown += () =>
+        {
+            // Remember whether this press landed on the icon inside the tray overflow flyout:
+            // Explorer collapses that flyout on click, and the panel should rise after it.
+            _trayPointerOnOverflow = IsOverflowFlyoutUnderCursor();
+            _window?.NoteTrayPointerDown();
+        };
         _tray.TrayRightPointerDown += () => _trayMenu?.SuppressDeactivate(350);
-        _tray.LeftClick += () => EnsureMain().ToggleFromTray();
+        _tray.LeftClick += () =>
+        {
+            bool fromOverflow = _trayPointerOnOverflow;
+            _trayPointerOnOverflow = false;
+            EnsureMain().ToggleFromTray(fromOverflow);
+        };
         _tray.RightClick += ShowTrayMenu;
         _tray.ThemeChanged += QueueThemeRefresh;
         _tray.OutsideClick += () => _window?.CloseFromOutsideClick();
@@ -146,6 +158,24 @@ public partial class App : Application
     }
 
     private TrayMenuWindow? _trayMenu;
+    private bool _trayPointerOnOverflow;
+
+    /// <summary>True when the cursor is over Explorer's tray overflow flyout (hidden-icons panel).</summary>
+    private static bool IsOverflowFlyoutUnderCursor()
+    {
+        try
+        {
+            if (!GetCursorPos(out var pt)) return false;
+            var h = WindowFromPoint(pt);
+            if (h == IntPtr.Zero) return false;
+            var root = GetAncestor(h, 2 /* GA_ROOT */);
+            var cls = new StringBuilder(128);
+            if (GetClassNameW(root, cls, cls.Capacity) <= 0) return false;
+            string name = cls.ToString();
+            return name.IndexOf("OverflowXamlIsland", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        catch { return false; }
+    }
 
     private void ShowTrayMenu()
     {
@@ -415,6 +445,12 @@ public partial class App : Application
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint lpPoint);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
     protected override void OnExit(ExitEventArgs e)
     {

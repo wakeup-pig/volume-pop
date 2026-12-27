@@ -16,9 +16,6 @@ public partial class VolumeOsdWindow : Window
     private static readonly TimeSpan VisibleTime = TimeSpan.FromMilliseconds(2000);
 
     private readonly DispatcherTimer _hideTimer;
-    // Real-time DWM acrylic + native shadow behind the card (this window only draws content,
-    // the 1px border, and the slide/fade animation).
-    private readonly AcrylicBackdrop _backdrop = new(compact: true);
     private int _gen;
     private bool _hiding;
 
@@ -30,7 +27,6 @@ public partial class VolumeOsdWindow : Window
         InitializeComponent();
         // Create the HWND up front: the first wheel notch must not pay window-creation cost.
         try { new WindowInteropHelper(this).EnsureHandle(); } catch { }
-        Slide.Changed += (_, _) => SyncBackdrop();
         _hideTimer = new DispatcherTimer { Interval = VisibleTime };
         _hideTimer.Tick += (_, _) => BeginHide();
         SourceInitialized += (_, _) =>
@@ -41,46 +37,6 @@ public partial class VolumeOsdWindow : Window
             ex |= WsExTransparent | WsExNoActivate | WsExToolWindow;
             SetWindowLongPtr(h, GwlExStyle, new IntPtr(ex));
         };
-    }
-
-    /// <summary>
-    /// Visible card rectangle (DIPs): the card rect translated by the slide transform, clipped to
-    /// the window bottom so the backdrop never spills below the OSD's own animation clip.
-    /// </summary>
-    private Rect CardRect()
-    {
-        double x = Left + 8;
-        double y = Top + 8 + Slide.Y;
-        double w = Math.Max(8, Width - 16);
-        double h = Math.Max(8, Height - 16);
-        double visH = Math.Min(y + h, Top + Height) - y;
-        if (visH < 1) return new Rect(x, -400, w, 1);
-        return new Rect(x, y, w, visH);
-    }
-
-    private (double X, double Y) DpiScale()
-    {
-        try
-        {
-            var d = VisualTreeHelper.GetDpi(this);
-            return (d.DpiScaleX > 0.2 && d.DpiScaleX < 5 ? d.DpiScaleX : 1.0,
-                    d.DpiScaleY > 0.2 && d.DpiScaleY < 5 ? d.DpiScaleY : 1.0);
-        }
-        catch { return (1.0, 1.0); }
-    }
-
-    private void SyncBackdrop()
-    {
-        if (!_backdrop.IsVisible) return;
-        var (sx, sy) = DpiScale();
-        _backdrop.MoveTo(CardRect(), sx, sy);
-    }
-
-    private void ShowBackdrop()
-    {
-        var (sx, sy) = DpiScale();
-        _backdrop.ShowAt(CardRect(), sx, sy);
-        AcrylicBackdrop.RaiseContent(this);
     }
 
     /// <summary>
@@ -119,15 +75,14 @@ public partial class VolumeOsdWindow : Window
         if (!wasVisible)
         {
             // Fixed window height: show directly at its final position, no post-measurement move.
+            // The extra bottom margin of the window only hosts the soft shadow below the pill.
             Opacity = 0;
             Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
             Slide.Y = 22;
             var wa = SystemParameters.WorkArea;
-            Top = Math.Round(wa.Bottom - Height - 2);
-            ShowBackdrop();
+            Top = Math.Round(wa.Bottom - Height + 8);
             Show();
             UpdateLayout();
-            AcrylicBackdrop.RaiseContent(this);
             Fill.BeginAnimation(WidthProperty, null);
             Fill.Width = TrackBar.ActualWidth * percent / 100.0;
         }
@@ -153,7 +108,6 @@ public partial class VolumeOsdWindow : Window
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                 });
             }
-            SyncBackdrop();
             double targetW = TrackBar.ActualWidth * percent / 100.0;
             var anim = new DoubleAnimation(targetW, TimeSpan.FromMilliseconds(90))
             {
@@ -217,7 +171,6 @@ public partial class VolumeOsdWindow : Window
             Opacity = 0;
             _hiding = false;
             Hide();
-            _backdrop.Hide();
             VisibleChanged?.Invoke();
         };
         BeginAnimation(OpacityProperty, fade);

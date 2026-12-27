@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="VolumePop"
         Width="208"
-        Height="63"
+        Height="67"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -22,41 +22,49 @@
        speaker glyph · filled track · plain number, laid out like the native Windows volume OSD.
        Follows the Windows theme (native dark surface #2C2C2C in dark mode) and the system accent
        colour for the fill, like the native readout. -->
-  <Grid Margin="8" IsHitTestVisible="False">
-    <Border x:Name="OsdCard" Height="47"
-            Background="#01FFFFFF"
-            BorderBrush="{DynamicResource OsdBorderBrush}" BorderThickness="1"
-            CornerRadius="9">
-      <Border.RenderTransform>
+  <Grid Margin="8,2,8,18" IsHitTestVisible="False">
+    <!-- OsdLayer carries the 89 % translucency for the whole composited card (opaque fill +
+         hairline + soft shadow), so the shadow is never visible through the fill. -->
+    <Grid x:Name="OsdLayer" Opacity="0.89">
+      <Grid.RenderTransform>
         <TranslateTransform x:Name="Slide" Y="0"/>
-      </Border.RenderTransform>
-      <Grid Margin="14,0,13,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="16"/>
-          <ColumnDefinition Width="12"/>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="12"/>
-          <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
+      </Grid.RenderTransform>
+      <Border x:Name="OsdCard" Height="47" VerticalAlignment="Top"
+              Background="{DynamicResource OsdSurfaceBrush}"
+              BorderBrush="{DynamicResource OsdBorderBrush}" BorderThickness="1"
+              CornerRadius="9">
+        <!-- Native-style compact shadow: short soft fall-off below the pill, almost nothing above. -->
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="14" ShadowDepth="6" Direction="270" Opacity="0.21" Color="#000000"/>
+        </Border.Effect>
+        <Grid Margin="14,0,13,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="16"/>
+            <ColumnDefinition Width="12"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="12"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
 
-        <TextBlock x:Name="Glyph" Grid.Column="0" Text="&#xE767;"
-                   FontFamily="{StaticResource GlyphFont}" FontSize="16"
-                   Foreground="{DynamicResource OsdInkBrush}"
-                   HorizontalAlignment="Left" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Glyph" Grid.Column="0" Text="&#xE767;"
+                     FontFamily="{StaticResource GlyphFont}" FontSize="16"
+                     Foreground="{DynamicResource OsdInkBrush}"
+                     HorizontalAlignment="Left" VerticalAlignment="Center"/>
 
-        <Grid x:Name="TrackBar" Grid.Column="2" Height="5" VerticalAlignment="Center">
-          <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
-                  Background="{DynamicResource OsdTrackBrush}"/>
-          <Border x:Name="Fill" Height="4" CornerRadius="2" Width="0"
-                  HorizontalAlignment="Left" VerticalAlignment="Center"
-                  Background="{DynamicResource OsdFillBrush}"/>
+          <Grid x:Name="TrackBar" Grid.Column="2" Height="5" VerticalAlignment="Center">
+            <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
+                    Background="{DynamicResource OsdTrackBrush}"/>
+            <Border x:Name="Fill" Height="4" CornerRadius="2" Width="0"
+                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                    Background="{DynamicResource OsdFillBrush}"/>
+          </Grid>
+
+          <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="18"
+                     FontSize="14" FontWeight="Medium" Margin="0,-3,0,0"
+                     Foreground="{DynamicResource OsdInkBrush}"
+                     TextAlignment="Right" VerticalAlignment="Center"/>
         </Grid>
-
-        <TextBlock x:Name="Number" Grid.Column="4" Text="0" MinWidth="18"
-                   FontSize="14" FontWeight="Medium" Margin="0,-3,0,0"
-                   Foreground="{DynamicResource OsdInkBrush}"
-                   TextAlignment="Right" VerticalAlignment="Center"/>
-      </Grid>
-    </Border>
+      </Border>
+    </Grid>
   </Grid>
 </Window>

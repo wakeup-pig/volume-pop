@@ -33,9 +33,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _peakTimer;
     private readonly PeakPoller _peakPoller = new();
     // Created on first use so logon only pays for the main flyout.
-    // Real-time DWM acrylic surfaces under the main card and the device dropdown.
+    // Real-time DWM acrylic surface under the main card (the device dropdown draws its own light
+    // translucent card + soft shadow; compact pills do the same in their own windows).
     private AcrylicBackdrop? _backdrop;
-    private AcrylicBackdrop? _menuBackdrop;
     private AcrylicBackdrop Backdrop => _backdrop ??= new AcrylicBackdrop();
     private VolumeOsdWindow? _osd;
     private DeviceToastWindow? _deviceToast;
@@ -107,6 +107,9 @@ public partial class MainWindow : Window
     private int _animGen;
     private long _lastTrayClickTick = long.MinValue / 2;
     private long _openUntil;
+    private DispatcherTimer _openRefreshTimer = null!;
+    private int _openRefreshGen;
+    private DispatcherTimer? _overflowOpenTimer;
     private DispatcherTimer? _trimTimer;
 
     private bool _settingsShown;
@@ -208,12 +211,17 @@ public partial class MainWindow : Window
         // slide, page resize and menu animation frame.
         CardSlide.Changed += (_, _) => SyncBackdrop();
         Stage.SizeChanged += (_, _) => SyncBackdrop();
-        MenuSlide.Changed += (_, _) => SyncMenuBackdrop();
-        DevicePopup.Opened += (_, _) =>
+
+        // Live audio refresh runs once the open slide has settled: doing the COM session scan
+        // before showing blocked the UI thread for tens of milliseconds on every click, which is
+        // what made rapid open/close clicking stutter. The panel shows its cached values instantly
+        // and updates in place a moment later.
+        _openRefreshTimer = new DispatcherTimer { Interval = OpenDuration };
+        _openRefreshTimer.Tick += (_, _) =>
         {
-            if (!DevicePopup.IsOpen) return;
-            MenuBorder.UpdateLayout();
-            ShowMenuBackdrop();
+            _openRefreshTimer.Stop();
+            if (!_isOpen || _closing || !IsVisible || _openRefreshGen != _animGen) return;
+            Refresh(force: true);
         };
 
         Loaded += (_, _) =>
@@ -417,24 +425,38 @@ public partial class MainWindow : Window
     {
         _deactivateTimer?.Stop();
         _trimTimer?.Stop();
+        _overflowOpenTimer?.Stop();
+        _openRefreshTimer.Stop();
         _osd?.CloseNow(); // big panel outranks the medium OSD
         if (!showSettings) HideDeviceToast(); // main page visible: no device-switch toast
         _sizeGen++;
         ThemeManager.Apply();
-        // Refresh live sessions BEFORE measuring the page height: otherwise SnapPage measures the
-        // previous row count and a trailing height glide leaves blank space or clips the device row.
-        Refresh(force: true);
+        // Lay out from the cached state so the card starts moving on this very frame. The live
+        // audio / session scan is deferred until the slide has settled (_openRefreshTimer):
+        // running it here blocked the UI thread for tens of milliseconds on every open, which is
+        // what made rapid clicking stutter.
         SnapPage(showSettings);
-        _openUntil = Environment.TickCount64 + (long)OpenDuration.TotalMilliseconds + 80;
+
+        bool wasVisible = IsVisible;
+        bool reversing = _closing; // a close was still in flight when the user clicked again
+        double currentY = CardSlide.Y; // animated value, if a close was still in flight
+        double currentOpacity = Opacity;
 
         _animGen++;
         int gen = _animGen;
         _closing = false;
         _isOpen = true;
 
-        bool wasVisible = IsVisible;
-        double currentY = CardSlide.Y; // animated value, if a close was still in flight
-        double currentOpacity = Opacity;
+        // Reversing a close in flight: cover only the remaining distance so rapid clicking snaps
+        // back at once instead of replaying the whole 260 ms entrance from wherever the card was.
+        var openDur = OpenDuration;
+        if (reversing && wasVisible)
+        {
+            double frac = Math.Clamp(Math.Abs(currentY) / Math.Max(1.0, SlideDistance()), 0, 1);
+            openDur = TimeSpan.FromMilliseconds(Math.Clamp(110 + 150 * frac, 110, OpenDuration.TotalMilliseconds));
+        }
+        _openUntil = Environment.TickCount64 + (long)openDur.TotalMilliseconds;
+
         CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         BeginAnimation(OpacityProperty, null);
 
@@ -471,7 +493,7 @@ public partial class MainWindow : Window
         KeepTopmost();
 
         double from = CardSlide.Y;
-        var slide = new DoubleAnimation(from, 0, OpenDuration)
+        var slide = new DoubleAnimation(from, 0, openDur)
         {
             // Fast lift-off followed by a long soft landing, like the native taskbar flyouts
             EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
@@ -485,7 +507,7 @@ public partial class MainWindow : Window
         CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
 
         // The surface fades in while it rises so the leading edge never pops in as a hard line.
-        var fade = new DoubleAnimation(Opacity, 1, TimeSpan.FromMilliseconds(150))
+        var fade = new DoubleAnimation(Opacity, 1, TimeSpan.FromMilliseconds(Math.Min(150, openDur.TotalMilliseconds)))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         };
@@ -500,16 +522,50 @@ public partial class MainWindow : Window
         _timer.Start();
         if (_settingsShown) StopPeakLoop();
         else StartPeakLoop();
+
+        _openRefreshGen = gen;
+        _openRefreshTimer.Interval = openDur + TimeSpan.FromMilliseconds(20);
+        _openRefreshTimer.Start();
     }
 
     /// <summary>Called from the low-level mouse hook on tray-icon press, before focus changes.</summary>
     public void NoteTrayPointerDown() => _lastTrayClickTick = Environment.TickCount64;
 
-    public void ToggleFromTray()
+    /// <summary>
+    /// Tray icon click / panel hotkey. When the icon lives in the tray overflow flyout
+    /// (<paramref name="fromOverflow"/>), Explorer collapses that flyout on click, so the panel
+    /// waits for the collapse to finish instead of rising on top of it mid-animation.
+    /// </summary>
+    public void ToggleFromTray(bool fromOverflow = false)
     {
-        _lastTrayClickTick = Environment.TickCount64;
-        if (_isOpen) HidePanel();
-        else ShowNearTray();
+        long now = Environment.TickCount64;
+        long sinceDown = now - _lastTrayClickTick;
+        _lastTrayClickTick = now;
+        if (_isOpen)
+        {
+            HidePanel();
+            return;
+        }
+        if (!fromOverflow)
+        {
+            _overflowOpenTimer?.Stop();
+            ShowNearTray();
+            return;
+        }
+        if (_overflowOpenTimer == null)
+        {
+            _overflowOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(170) };
+            _overflowOpenTimer.Tick += (_, _) =>
+            {
+                _overflowOpenTimer?.Stop();
+                if (!_isOpen) ShowNearTray();
+            };
+        }
+        // Mouse-down time was recorded by NoteTrayPointerDown: only wait for what is left of
+        // the overflow collapse (~190 ms from the press).
+        _overflowOpenTimer.Stop();
+        _overflowOpenTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(190 - sinceDown, 40, 170));
+        _overflowOpenTimer.Start();
     }
 
     /// <summary>Device-Independent-Pixel scale of this window's monitor (1.0 at 96 DPI).</summary>
@@ -548,46 +604,10 @@ public partial class MainWindow : Window
         _backdrop.MoveTo(CardRect(), sx, sy);
     }
 
-    /// <summary>Exact screen rectangle (DIPs) of the device dropdown card, including its slide offset.</summary>
-    private Rect MenuCardRect()
-    {
-        try
-        {
-            if (PresentationSource.FromVisual(MenuBorder) is HwndSource src && src.Handle != IntPtr.Zero)
-            {
-                GetWindowRect(src.Handle, out var r);
-                var (sx, sy) = DpiScale();
-                double m = MenuBorder.Margin.Left; // transparent margin around the card inside the popup
-                double w = MenuBorder.ActualWidth > 4 ? MenuBorder.ActualWidth : Math.Max(84, MenuBorder.Width);
-                double h = MenuBorder.ActualHeight > 4 ? MenuBorder.ActualHeight : 48;
-                return new Rect(r.Left / sx + m, r.Top / sy + m + MenuSlide.Y, w, h);
-            }
-        }
-        catch { }
-        return new Rect(Left + 24, Top + 24, 160, 80);
-    }
-
-    private void SyncMenuBackdrop()
-    {
-        if (_menuBackdrop is not { IsVisible: true } || !DevicePopup.IsOpen) return;
-        var (sx, sy) = DpiScale();
-        _menuBackdrop.MoveTo(MenuCardRect(), sx, sy);
-    }
-
-    private void ShowMenuBackdrop()
-    {
-        if (!DevicePopup.IsOpen) return;
-        var mb = _menuBackdrop ??= new AcrylicBackdrop();
-        var (sx, sy) = DpiScale();
-        mb.ShowAt(MenuCardRect(), sx, sy);
-        // Slot the surface directly below the popup (and above the main card it must blur). Raising
-        // the popup instead would drag its owner (the main window) above the surface.
-        if (PresentationSource.FromVisual(MenuBorder) is HwndSource ph) mb.PlaceBelow(ph.Handle);
-    }
-
     /// <summary>
-    /// Keeps DWM z-order right while everything is topmost: main backdrop under main card, and —
-    /// when the device dropdown is open — its surface under the popup but over the main card.
+    /// Keeps DWM z-order right while everything is topmost: the acrylic surface under the main
+    /// card, with the card content above it. The device dropdown is an owned popup and travels
+    /// with this window automatically.
     /// </summary>
     private void KeepTopmost()
     {
@@ -597,18 +617,9 @@ public partial class MainWindow : Window
         {
             _backdrop?.Raise();
             AcrylicBackdrop.RaiseContent(this);
-            if (DevicePopup.IsOpen && _menuBackdrop is { IsVisible: true }
-                && PresentationSource.FromVisual(MenuBorder) is HwndSource ph)
-                _menuBackdrop.PlaceBelow(ph.Handle);
         }
         catch { }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WinRect { public int Left, Top, Right, Bottom; }
-
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hWnd, out WinRect lpRect);
 
     /// <summary>Re-applies the live acrylic tint after a light/dark theme switch.</summary>
     public void RefreshAcrylic() => AcrylicBackdrop.SetDark(ThemeManager.IsDark);
@@ -814,6 +825,7 @@ public partial class MainWindow : Window
         }
 
         _isOpen = false;
+        _openRefreshTimer.Stop();
         CloseDeviceMenu(animate: false);
         HideConfirm();
         _sizeGen++;
@@ -834,17 +846,23 @@ public partial class MainWindow : Window
         Stage.Height = stageNow;
 
         // Slide the whole card down behind the taskbar's top edge while it dissolves, so the
-        // dismissal reads as one soft motion instead of a long hard slide.
+        // dismissal reads as one soft motion instead of a long hard slide. If the card was only
+        // partly up (clicked again mid-entrance) only the remaining distance is left to cover, so
+        // the dismissal finishes sooner and never lingers as a sliver.
         CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         double from = CardSlide.Y;
         double to = SlideDistance();
-        var slide = new DoubleAnimation(from, Math.Max(from, to), CloseDuration)
+        double remain = Math.Clamp((to - from) / Math.Max(1.0, to), 0.05, 1.0);
+        double closeMs = Math.Clamp(110 + 100 * remain, 110, CloseDuration.TotalMilliseconds);
+        double fadeMs = Math.Clamp(closeMs - 50, 90, 160);
+        double fadeDelayMs = Math.Clamp(closeMs - fadeMs, 0, 45);
+        var slide = new DoubleAnimation(from, Math.Max(from, to), TimeSpan.FromMilliseconds(closeMs))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
         };
-        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160))
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(fadeMs))
         {
-            BeginTime = TimeSpan.FromMilliseconds(45),
+            BeginTime = TimeSpan.FromMilliseconds(fadeDelayMs),
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
         fade.Completed += (_, _) =>
@@ -866,6 +884,7 @@ public partial class MainWindow : Window
     {
         _closing = false;
         _animGen++;
+        _openRefreshTimer.Stop();
         CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         CardSlide.Y = 0;
         BeginAnimation(OpacityProperty, null);
@@ -1765,13 +1784,14 @@ public partial class MainWindow : Window
         if (_menuClosing) return; // exit animation already running
         _menuClosing = true;
         int gen = ++_menuGen;
-        // Mirror of the opening motion (slide up 10 px + fade 220 ms): glide down the same
-        // distance over the same feel, never just vanish in one frame.
-        var slide = new DoubleAnimation(0, 10, TimeSpan.FromMilliseconds(250))
+        // Mirror of the opening motion (slide down 10 px + fade 220 ms). Both animations start
+        // from the current animated values, so clicking again mid-entrance continues smoothly
+        // instead of snapping to full opacity and flashing before it fades.
+        var slide = new DoubleAnimation(10, TimeSpan.FromMilliseconds(250))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
         };
-        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(220))
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
         };
@@ -1789,13 +1809,17 @@ public partial class MainWindow : Window
             DevicePopup.IsOpen = false;
         };
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
-        MenuBorder.BeginAnimation(OpacityProperty, fade);
+        MenuFade.BeginAnimation(OpacityProperty, fade);
     }
 
     private void OpenDeviceMenu(bool capture, Button anchor, TextBlock chevron)
     {
         ThemeManager.Apply();
-        // reopen / switch anchor: cancel any running exit or entry animation first
+        // Reopen / switch anchor: remember where the menu currently is (fully open, mid-entrance
+        // or mid-exit), close the popup so its rows can be rebuilt and re-placed, then resume the
+        // entrance animation from those values instead of blinking through zero opacity.
+        double startY = DevicePopup.IsOpen ? MenuSlide.Y : 10;
+        double startOpacity = DevicePopup.IsOpen ? MenuFade.Opacity : 0;
         _menuGen++;
         _menuClosing = false;
         if (DevicePopup.IsOpen) DevicePopup.IsOpen = false;
@@ -1927,15 +1951,15 @@ public partial class MainWindow : Window
         DevicePopup.PlacementTarget = anchor;
         DevicePopup.HorizontalOffset = (chipWidth - menuWidth) / 2.0;
 
-        // Slide up + fade in, like the native flyout.
+        // Slide up + fade in, like the native flyout. When the menu was already on screen (anchor
+        // switched by clicking the other chip) continue from its current position/opacity so
+        // rapid chip clicks morph instead of blinking; when reopening after a close that was
+        // still fading out, resume from the faded position as well.
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
-        MenuBorder.BeginAnimation(OpacityProperty, null);
-        MenuSlide.Y = 10;
-        MenuBorder.Opacity = 0;
+        MenuFade.BeginAnimation(OpacityProperty, null);
+        MenuSlide.Y = Math.Clamp(startY, 0, 10);
+        MenuFade.Opacity = Math.Clamp(startOpacity, 0, 1);
         DevicePopup.IsOpen = true;
-        // Lay out the popup, then show its own real-time acrylic surface behind the card.
-        MenuBorder.UpdateLayout();
-        ShowMenuBackdrop();
 
         var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
         {
@@ -1946,7 +1970,7 @@ public partial class MainWindow : Window
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
         };
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
-        MenuBorder.BeginAnimation(OpacityProperty, fade);
+        MenuFade.BeginAnimation(OpacityProperty, fade);
 
         SetChevron(chevron, 180);
         if (_menuMarquee.Count > 0)
@@ -1978,13 +2002,16 @@ public partial class MainWindow : Window
 
     private void DevicePopup_Closed(object? sender, EventArgs e)
     {
-        _menuBackdrop?.Hide();
+        // Popup events can arrive a beat late: when the menu was already reopened (anchor switch
+        // or rapid chip clicks), a stale Closed must not wipe the freshly opened menu (which
+        // left it on screen but fully transparent).
+        if (DevicePopup.IsOpen) return;
         _menuGen++;
         _menuClosing = false;
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
-        MenuBorder.BeginAnimation(OpacityProperty, null);
+        MenuFade.BeginAnimation(OpacityProperty, null);
         MenuSlide.Y = 0;
-        MenuBorder.Opacity = 0;
+        MenuFade.Opacity = 0;
         SetChevron(MicChev, 0);
         SetChevron(SpkChev, 0);
         _menuAnchor = null;

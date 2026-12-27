@@ -11,8 +11,11 @@ namespace VolumePop;
 /// every frame at zero application CPU — so it always shows the actual content behind the popup
 /// (including native flyouts that opened first) instead of a frozen screen capture.
 ///
-/// Every popup keeps its existing WPF window (content, border, animations, hit-testing) with a
-/// transparent card background and places one of these surfaces directly underneath the card.
+/// The large acrylic surfaces (main flyout, tray context menu) keep their existing WPF window
+/// (content, border, animations, hit-testing) with a transparent card background and place one
+/// of these surfaces directly underneath the card. The compact pills (volume OSD, device-switch
+/// toast, device dropdown) draw their own light translucent surface + short soft shadow instead,
+/// because DWM's acrylic drop shadow is far too large for them.
 /// Because the surface HWND is sized exactly to the rounded card, DWM's native shadow appears
 /// around the card without any WPF shadow effect.
 /// </summary>
@@ -52,15 +55,9 @@ public sealed class AcrylicBackdrop : IDisposable
 
     private IntPtr _hwnd;
     private bool _visible;
+    private bool _tintApplied;
+    private bool _appliedDark;
     private int _x, _y, _w, _h;
-
-    /// <summary>Compact OSD / device toast; slightly denser than the large flyouts.</summary>
-    public bool Compact { get; }
-
-    public AcrylicBackdrop(bool compact = false)
-    {
-        Compact = compact;
-    }
 
     public bool IsVisible => _visible;
 
@@ -170,11 +167,14 @@ public sealed class AcrylicBackdrop : IDisposable
     private void ApplyTint()
     {
         if (_hwnd == IntPtr.Zero) return;
+        // The tint only changes with the light / dark theme: skip the re-apply on every show so
+        // opening the flyout never pays for redundant composition attribute calls.
+        if (_tintApplied && _appliedDark == _dark) return;
+        _tintApplied = true;
+        _appliedDark = _dark;
         // Calibrated against the native Win11 surfaces: large flyouts read like the real acrylic
         // (v1.0.5's 78% snapshot looked washed out), while the wallpaper hue still tints through.
-        uint tint = _dark
-            ? (Compact ? 0xE02A2A2Au : 0xD8242424u)
-            : (Compact ? 0xE4F7F7F7u : 0xDEF5F5F5u);
+        uint tint = _dark ? 0xD8242424u : 0xDEF5F5F5u;
 
         var policy = new AccentPolicy
         {
@@ -195,13 +195,11 @@ public sealed class AcrylicBackdrop : IDisposable
 
         int round = DwmwcpRound;
         DwmSetWindowAttribute(_hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
-        if (Compact)
-        {
-            // Suppress DWM's own dark rim around the rounded frame: the native volume readout has
-            // only a hairline stroke, which the card's 1px border draws (OsdBorderBrush).
-            int none = unchecked((int)DwmColorNone);
-            DwmSetWindowAttribute(_hwnd, DwmwaBorderColor, ref none, sizeof(int));
-        }
+        // Suppress DWM's own dark rim around the rounded acrylic frame. It stacks with the WPF
+        // hairline stroke on top and reads as a thick black outline (device menu / tray menu);
+        // the cards draw their own calibrated native hairline instead.
+        int none = unchecked((int)DwmColorNone);
+        DwmSetWindowAttribute(_hwnd, DwmwaBorderColor, ref none, sizeof(int));
     }
 
     private static void EnsureClass()
