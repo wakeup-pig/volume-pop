@@ -51,7 +51,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _deviceToastTimer;
     private bool _pendingOutChange, _pendingInChange;
     private long _suppressToastUntil;
-    private readonly List<(TextBlock Text, FrameworkElement Clip)> _menuMarquee = new();
+    private readonly List<(TextBlock Text, FrameworkElement Clip, FrameworkElement Strip)> _menuMarquee = new();
 
     /// <summary>Screen X (physical pixels) of the tray icon; the volume OSD centres on it.</summary>
     public Func<double?>? TrayCenterX { get; set; }
@@ -165,7 +165,7 @@ public partial class MainWindow : Window
     private sealed class AppRow
     {
         public required string Key { get; init; }
-        public required int Pid { get; init; }
+        public required int Pid { get; set; }
         public required bool IsSystem { get; init; }
         public required string DisplayName { get; set; }
         public required Grid Root { get; init; }
@@ -194,6 +194,19 @@ public partial class MainWindow : Window
         _audio = audio;
         _outputSync = outputSync;
         InitializeComponent();
+        // Alt+Tab / task switcher must never list the volume flyout: mark the window as a tool
+        // window (WS_EX_TOOLWINDOW, with WS_EX_APPWINDOW cleared) as soon as its HWND exists.
+        SourceInitialized += (_, _) =>
+        {
+            try
+            {
+                var h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                long ex = NativeMethods.GetWindowLongPtr(h, -20 /* GWL_EXSTYLE */).ToInt64();
+                ex = (ex | 0x00000080L /* WS_EX_TOOLWINDOW */) & ~0x00040000L /* WS_EX_APPWINDOW */;
+                NativeMethods.SetWindowLongPtr(h, -20, new IntPtr(ex));
+            }
+            catch { }
+        };
         _peakTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(PeakPollMs) };
         _peakTimer.Tick += (_, _) => UpdatePeaks();
 
@@ -215,9 +228,12 @@ public partial class MainWindow : Window
         // the sliders, device chips and the settings button dead until the app is restarted.
 
         // Keep the real-time acrylic backdrop glued to the card's visible rect through every
-        // slide, page resize and menu animation frame.
+        // slide, page resize and menu animation frame. LayoutUpdated fires once per layout pass
+        // (after every element, including Stage, has its new size) so the DWM surface moves in
+        // the same frame as the card instead of one frame late.
         CardSlide.Changed += (_, _) => SyncBackdrop();
         Stage.SizeChanged += (_, _) => SyncBackdrop();
+        LayoutUpdated += (_, _) => SyncBackdrop();
 
         // Live audio refresh runs once the open slide has settled: doing the COM session scan
         // before showing blocked the UI thread for tens of milliseconds on every click, which is
@@ -441,7 +457,10 @@ public partial class MainWindow : Window
         // Lay out from the cached state so the card starts moving on this very frame. The live
         // audio / session scan is deferred until the slide has settled (_openRefreshTimer):
         // running it here blocked the UI thread for tens of milliseconds on every open, which is
-        // what made rapid clicking stutter.
+        // what made rapid clicking stutter. A stale row is removed right now (its process is
+        // already gone), though: opening right after an app exits must never show the dead row
+        // for the length of the entrance and then have the card shrink away.
+        if (!showSettings) PruneDeadRows();
         SnapPage(showSettings);
 
         bool wasVisible = IsVisible;
@@ -531,31 +550,37 @@ public partial class MainWindow : Window
         _openRefreshGen = gen;
         _openRefreshTimer.Interval = openDur + TimeSpan.FromMilliseconds(20);
         _openRefreshTimer.Start();
-
-        // The panel was just built from the live sessions, but a freshly added row is only laid out
-        // now: re-measure in the same frame as the window is shown (before it paints) so the card
-        // rises directly to its final height with the new row already inside.
-        if (!_settingsShown)
-        {
-            try
-            {
-                AppList.UpdateLayout();
-                double h = MainPageTotalHeight();
-                if (Math.Abs(h - Stage.Height) > 0.6 && Stage.Height > 0)
-                {
-                    _sizeGen++;
-                    Stage.BeginAnimation(HeightProperty, null);
-                    Stage.Height = h;
-                    _mainHeight = h;
-                    Reposition();
-                }
-            }
-            catch { }
-        }
+        // SnapPage() laid the card out from the pruned rows above, so it already rises at its
+        // final height; the deferred Refresh(force:true) only fills in live values.
     }
 
     /// <summary>Called from the low-level mouse hook on tray-icon press, before focus changes.</summary>
     public void NoteTrayPointerDown() => _lastTrayClickTick = Environment.TickCount64;
+
+    /// <summary>
+    /// Removes rows whose process has already exited (checked in the process table only — no
+    /// audio COM calls). Runs before the card is laid out for an open, so a row for an app that
+    /// just quit never appears in the flyout and never leaves the card one row too tall.
+    /// </summary>
+    private void PruneDeadRows()
+    {
+        if (_rows.Count == 0) return;
+        bool removed = false;
+        foreach (var key in _rows.Keys.ToList())
+        {
+            var row = _rows[key];
+            if (row.IsSystem || row.Pid <= 0) continue;
+            bool alive;
+            try { alive = !System.Diagnostics.Process.GetProcessById(row.Pid).HasExited; }
+            catch { alive = false; }
+            if (alive) continue;
+            AppList.Children.Remove(row.Root);
+            _rows.Remove(key);
+            _order.Remove(key);
+            removed = true;
+        }
+        if (removed) _mainHeight = -1;
+    }
 
     /// <summary>
     /// Tray icon click / panel hotkey. When the icon lives in the tray overflow flyout
@@ -675,6 +700,13 @@ public partial class MainWindow : Window
     public void CloseFromOutsideClick(int x, int y)
     {
         if (!IsVisible || _closing) return;
+        // A fresh tray-icon press precedes Explorer's NIN_SELECT callback by a few tens of
+        // milliseconds: the toggle logic owns that press, so an outside report arriving right
+        // after it (e.g. the press was mis-classified because the icon sits in the overflow
+        // flyout) must not also dismiss the card — that raced with the toggle and made the
+        // panel flicker or bounce back open.
+        long sinceTrayDown = Environment.TickCount64 - _lastTrayClickTick;
+        if (_lastTrayClickTick != 0 && sinceTrayDown >= 0 && sinceTrayDown < 600) return;
         try
         {
             var (sx, sy) = DpiScale();
@@ -695,6 +727,10 @@ public partial class MainWindow : Window
         if (!IsVisible || _closing) return;
         try
         {
+            // A volume change is never a reason to dismiss the flyout: it can coincide with a
+            // deactivate (e.g. a media key / the system OSD taking focus). The device menu is an
+            // owned popup and stays glued to the card.
+            SuppressDeactivate(1500);
             SetDeviceMute(SpkGlyph, SpkMuteBtn, SpkSlider, SpkPct, ref _lastSpkMuted, muted, "\uE767", "\uE74F");
             if (_spkDragging) return; // our own slider already tracks the pointer
             _loading = true;
@@ -733,10 +769,13 @@ public partial class MainWindow : Window
         if (!m.HasValue) return;
         bool muted = !m.Value;
         double v = _audio.TryGetVolume(dev) ?? 0;
-        // Swap the tray glyph BEFORE the COM mute write: even if the audio service stalls, the
-        // crossed speaker appears on this very click. Stale COM notifications are ignored by App.
-        _outputSync?.Invoke(dev, muted, v);
+        // The tray glyph is driven by the endpoint notification that the mute write below raises
+        // (OnVolumeNotification -> SetTrayVolume), on the same UI frame. Forcing the state here as
+        // well made a second, identical icon update right behind it — Explorer then throttled or
+        // dropped the pair, so the crossed speaker appeared late and the restore lagged too.
         _audio.SetMute(dev, muted);
+        // OnDefaultOutputVolumeChanged (from the notification) keeps an open flyout in sync;
+        // Refresh() only when it is hidden so the cached row values stay current for the next open.
         if (IsVisible) Refresh();
         ShowOsd(v, muted);
     }
@@ -980,6 +1019,12 @@ public partial class MainWindow : Window
 
         [DllImport("psapi.dll")]
         public static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+        public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+        public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
     }
 
     private void Reposition()
@@ -988,8 +1033,12 @@ public partial class MainWindow : Window
         // slides in/out above that line and never crosses over the taskbar. The card's own bottom
         // margin is 12 px (native flyout gap), with the shadow drawn inside that margin.
         var wa = SystemParameters.WorkArea;
-        Left = wa.Right - Width;
-        Top = wa.Bottom - Height;
+        double l = wa.Right - Width, t = wa.Bottom - Height;
+        // MoveToTopmost(): the open card (and any popup glued to it) must keep its topmost band;
+        // a plain Left/Top write can drop it behind a normal window that was activated meanwhile.
+        if (IsVisible) AcrylicBackdrop.RaiseHwnd(new WindowInteropHelper(this).Handle);
+        if (Left != l) Left = l;
+        if (Top != t) Top = t;
     }
 
     /* ================= refresh loop ================= */
@@ -1141,6 +1190,9 @@ public partial class MainWindow : Window
             }
             row.Session = s.Control;
             row.Controls = s.Controls;
+            // A grouped app's sessions can come and go (e.g. 网易云 recreating its session):
+            // follow the group's current lead process so the dead-process pre-check stays right.
+            if (s.Pid > 0) row.Pid = s.Pid;
             if (row.DisplayName != s.DisplayName)
             {
                 row.DisplayName = s.DisplayName;
@@ -1252,14 +1304,12 @@ public partial class MainWindow : Window
     /// </summary>
     private void GlideToContentHeight()
     {
-        double to = MainPageTotalHeight();
-        // A freshly added row sits in AppList with an explicit Height but is not laid out yet until
-        // the next layout pass: Measure() on the page can report the OLD desired height (rows=0,
-        // 207 instead of 257). Measure() normally invalidates AppList's measure and re-measures
-        // via UpdateLayout(); force the pending layout now so the height is never taken from the
-        // pre-row tree (that left the card 50 px short and the device bar below the clip).
+        // A freshly added / removed row sits in AppList with an explicit Height but is not laid
+        // out yet until the next layout pass: Measure() on the page can report the previous row
+        // count. The pending layout is forced first, so the target is always the height of the
+        // CURRENT row set (and the card can never glide to a height its content no longer has).
         try { AppList.UpdateLayout(); } catch { }
-        to = Math.Max(to, MainPageTotalHeight());
+        double to = MainPageTotalHeight();
         _mainHeight = to;
         double from = Stage.ActualHeight;
         if (Math.Abs(to - from) < 0.6) return;
@@ -1876,14 +1926,73 @@ public partial class MainWindow : Window
         MenuFade.BeginAnimation(OpacityProperty, fade);
     }
 
+    /// <summary>
+    /// Plays the device menu's exit motion (fade + slide down) and then closes the popup. Used when
+    /// the menu is leaving to make room for the other chip's menu: the old popup stays where it
+    /// is (above its own chip) while it fades away, and only after that the new popup opens above
+    /// the other chip — never by re-placing one popup onto another target.
+    /// </summary>
+    private void AnimateOutThen(Action after)
+    {
+        if (!DevicePopup.IsOpen)
+        {
+            after();
+            return;
+        }
+        _menuAnchor = null;
+        SetChevron(MicChev, 0);
+        SetChevron(SpkChev, 0);
+        _menuClosing = true;
+        int gen = ++_menuGen;
+        var slide = new DoubleAnimation(10, TimeSpan.FromMilliseconds(250))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        };
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        bool done = false;
+        void finish()
+        {
+            if (done) return;
+            done = true;
+            if (gen != _menuGen) return;
+            _menuClosing = false;
+            DevicePopup.IsOpen = false;
+            after();
+        }
+        slide.Completed += (_, _) => finish();
+        fade.Completed += (_, _) => finish();
+        MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+        MenuFade.BeginAnimation(OpacityProperty, fade);
+    }
+
     private void OpenDeviceMenu(bool capture, Button anchor, TextBlock chevron)
     {
         ThemeManager.Apply();
-        // Reopen / switch anchor: remember where the menu currently is (fully open, mid-entrance
-        // or mid-exit), close the popup so its rows can be rebuilt and re-placed, then resume the
-        // entrance animation from those values instead of blinking through zero opacity.
-        double startY = DevicePopup.IsOpen ? MenuSlide.Y : 10;
-        double startOpacity = DevicePopup.IsOpen ? MenuFade.Opacity : 0;
+        // Switching chips while the menu is on screen: the old menu slides/fades away above ITS
+        // chip, then a fresh popup opens above the NEW chip. Reusing one popup and re-targeting
+        // it (or closing/reopening it in the same frame) made the old list teleport onto the other
+        // chip or vanish for a frame — the switch must read as "old menu closes, new menu opens".
+        if (DevicePopup.IsOpen)
+        {
+            if (ReferenceEquals(_menuAnchor, anchor) && !_menuClosing)
+            {
+                // Same chip again (should normally be handled by ChipPreviewDown): restart cleanly.
+                CloseDeviceMenu(animate: false);
+            }
+            else
+            {
+                AnimateOutThen(() => BuildAndOpenDeviceMenu(capture, anchor, chevron));
+                return;
+            }
+        }
+        BuildAndOpenDeviceMenu(capture, anchor, chevron);
+    }
+
+    private void BuildAndOpenDeviceMenu(bool capture, Button anchor, TextBlock chevron)
+    {
         _menuGen++;
         _menuClosing = false;
         if (DevicePopup.IsOpen) DevicePopup.IsOpen = false;
@@ -1978,7 +2087,7 @@ public partial class MainWindow : Window
             clip.Children.Add(strip);
             Grid.SetColumn(clip, 2);
             grid.Children.Add(clip);
-            _menuMarquee.Add((label, clip));
+            _menuMarquee.Add((label, clip, strip));
 
             btn.Content = grid;
             btn.Click += (_, _) =>
@@ -2015,26 +2124,24 @@ public partial class MainWindow : Window
         DevicePopup.PlacementTarget = anchor;
         DevicePopup.HorizontalOffset = (chipWidth - menuWidth) / 2.0;
 
-        // Slide up + fade in, like the native flyout. When the menu was already on screen (anchor
-        // switched by clicking the other chip) continue from its current position/opacity so
-        // rapid chip clicks morph instead of blinking; when reopening after a close that was
-        // still fading out, resume from the faded position as well.
-        MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        // Entrance: slide up 10 px + fade in from the chip's own position. Placement is set while
+        // the popup is closed, so the popup opens directly above the clicked chip.
         MenuFade.BeginAnimation(OpacityProperty, null);
-        MenuSlide.Y = Math.Clamp(startY, 0, 10);
-        MenuFade.Opacity = Math.Clamp(startOpacity, 0, 1);
+        MenuSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        MenuFade.Opacity = 0;
+        MenuSlide.Y = 10;
         DevicePopup.IsOpen = true;
 
-        var slide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
+        var slide = new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(280))
         {
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
         };
-        var fade = new DoubleAnimation(1, TimeSpan.FromMilliseconds(220))
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
         };
-        MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
         MenuFade.BeginAnimation(OpacityProperty, fade);
+        MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
 
         SetChevron(chevron, 180);
         if (_menuMarquee.Count > 0)
@@ -2045,13 +2152,16 @@ public partial class MainWindow : Window
     private void StartMenuMarquee()
     {
         if (!DevicePopup.IsOpen) return;
-        foreach (var (label, clip) in _menuMarquee)
+        foreach (var (label, clip, strip) in _menuMarquee)
         {
+            // Measure the row against the width the popup is giving it (the popup host may still
+            // be laying out on the first pass right after IsOpen), not the pre-layout values.
+            clip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             double avail = clip.ActualWidth, natural = label.ActualWidth;
             if (avail < 12 || natural <= avail + 1.5) continue;
             double travel = natural - avail + 2;
             var tt = new TranslateTransform();
-            label.RenderTransform = tt;
+            strip.RenderTransform = tt;
             var anim = new DoubleAnimation(0, -travel, TimeSpan.FromSeconds(Math.Clamp(travel / 26.0, 1.2, 4.0)))
             {
                 BeginTime = TimeSpan.FromMilliseconds(650),
@@ -2130,6 +2240,8 @@ public partial class MainWindow : Window
         SettingsSlide.X = 0;
         MainPanel.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         SettingsPanel.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        MainPanel.IsHitTestVisible = true;
+        SettingsPanel.IsHitTestVisible = true;
         Panel.SetZIndex(MainPanel, settings ? 0 : 1);
         Panel.SetZIndex(SettingsPanel, settings ? 1 : 0);
         Reposition();
@@ -2202,6 +2314,13 @@ public partial class MainWindow : Window
         outgoing.Visibility = Visibility.Visible;
         outgoing.Opacity = 1;
         outgoingSlide.X = 0;
+        // The outgoing page is only still visible here so it can fade out; it must not keep
+        // receiving hit tests or it shadows the incoming page for the whole transition (the
+        // incoming page becomes visible underneath, but the outgoing page stays on top at the
+        // higher z-index and swallows the press). The outgoing page becomes hit-testable again
+        // when it is next shown (SnapPage / the next transition).
+        outgoing.IsHitTestVisible = false;
+        incoming.IsHitTestVisible = true;
 
         incoming.BeginAnimation(OpacityProperty, null);
         incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
@@ -2243,6 +2362,7 @@ public partial class MainWindow : Window
             incoming.Opacity = 1;
             incomingSlide.X = 0;
             incoming.Visibility = Visibility.Visible;
+            incoming.IsHitTestVisible = true;
             Panel.SetZIndex(incoming, 1);
 
             outgoing.BeginAnimation(OpacityProperty, null);
@@ -2250,6 +2370,7 @@ public partial class MainWindow : Window
             outgoing.Opacity = 1;
             outgoingSlide.X = 0;
             outgoing.Visibility = Visibility.Collapsed;
+            outgoing.IsHitTestVisible = true;
             Panel.SetZIndex(outgoing, 0);
 
             _pageSwitching = false;

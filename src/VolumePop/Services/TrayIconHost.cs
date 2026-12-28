@@ -117,9 +117,10 @@ public sealed class TrayIconHost : IDisposable
     {
         if (_disposed || icon == null || ReferenceEquals(icon, _icon)) return;
         _icon = icon;
-        // Explorer occasionally throttles a single NIM_MODIFY; a second immediate call makes the
-        // new glyph land on the first paint instead of waiting for its next tray refresh tick.
-        Modify(NIF_ICON);
+        // One NIM_MODIFY per change: the shell repaints the tray icon as soon as it is processed.
+        // (A second immediate call was meant to guard against throttling, but Explorer treats the
+        // pair as a redundant update and can hold the swap back to its next refresh tick — that
+        // was the visible delay between a middle-click mute and the crossed speaker appearing.)
         Modify(NIF_ICON);
     }
 

@@ -24,7 +24,6 @@ public partial class App : Application
     private bool _trayLightTaskbar;
     private int _trayLevel = -1;
     private int _themeQueued;
-    private long _ignoreVolumeNotifyUntil;
     private string _trayTip = string.Empty; // desired tooltip; hidden while a popup (panel / OSD) covers the tray
     private string? _tipDeviceName;
 
@@ -312,10 +311,11 @@ public partial class App : Application
         HookDefaultOutput(device);
         if (muted.HasValue && volume.HasValue)
         {
-            // Synchronous result of a deliberate user action (middle-click mute, wheel, slider,
-            // device switch): shield it briefly from stale COM notifications carrying the old mute
-            // state, so the tray glyph flips on the very same click with zero delay.
-            _ignoreVolumeNotifyUntil = Environment.TickCount64 + 300;
+            // Read-back of the state after a wheel / slider / device switch. This is the exact
+            // state the endpoint is in, so no "stale notification" shield is needed (the old
+            // 300 ms shield here swallowed real notifications, e.g. a quick un-mute). A middle-click
+            // mute no longer reads back at all: it relies on its own OnVolumeNotification, which
+            // arrives in order right after the write.
             SetTrayVolume(muted.Value, volume.Value);
         }
     }
@@ -341,8 +341,9 @@ public partial class App : Application
 
     private void Volume_OnVolumeNotification(AudioVolumeNotificationData data)
     {
-        // A late notification from before our own mute action must not revert the tray glyph.
-        if (Environment.TickCount64 < _ignoreVolumeNotifyUntil && data.Muted != _trayMuted) return;
+        // Notifications arrive in order after the call that caused them and this handler always
+        // applies the latest state, so no shield is needed here: an old shield (a few hundred ms
+        // after our own reads) silently dropped real toggles, e.g. a quick un-mute after a mute.
         // Coalesce bursts (dragging a system slider / holding a volume key): one UI update per frame.
         _pendingMuted = data.Muted;
         _pendingVolume = Math.Clamp(data.MasterVolume * 100.0, 0.0, 100.0);
