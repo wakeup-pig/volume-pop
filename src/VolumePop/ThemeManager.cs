@@ -41,8 +41,13 @@ public static class ThemeManager
         // Light: near-white fill, the whole card carries the translucency. Dark: native quick-settings
         // surface (~RGB 42,42,43) with visible 1px strokes, no see-through tint.
         ("OsdSurfaceBrush",  "#F7F7F7",   "#2C2C2E"),
-        ("MenuSurfaceBrush", "#F5F5F5",   "#2A2A2C"),
-        ("MenuBorderBrush",  "#A3A3A3",   "#3C3C3E"),
+        // Device dropdown: the popup is its own top-level window, so it cannot borrow the card's
+        // translucency. It therefore uses the already-composited colours of the device chips it
+        // drops out of: SlotBrush (light 47% white / dark 8% white) + SetBorderBrush (1px) over the
+        // tinted card. Measured: light fill RGB 242,243,239 stroke 198,199,192; dark fill RGB
+        // 60,62,59 stroke 75,75,73. Keeps the 8px radius + hairline so it reads as the same control.
+        ("MenuSurfaceBrush", "#F2F3EF",   "#3C3E3B"),
+        ("MenuBorderBrush",  "#C6C7C0",   "#4B4B49"),
         ("OsdBorderBrush",   "#E3E3E3",   "#3C3C3E"),
         ("OsdInkBrush",      "#000000",   "#FFFFFF"),
         ("OsdTrackBrush",    "#8A8A8A", "#9A9A9C"),

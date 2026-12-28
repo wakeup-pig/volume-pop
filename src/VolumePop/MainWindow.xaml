@@ -398,9 +398,13 @@
     <!-- ============ device dropdown (always opens upward) ============ -->
     <!-- Self-drawn opaque card + soft downward shadow (no acrylic backdrop): the DWM acrylic drop
          shadow is much wider/darker than the native dropdown. The fill is fully opaque in both
-         themes (light near-white / dark native quick-settings grey) so the background never
-         shows through the menu; MenuFade only animates the entrance/exit. The transparent margin
-         hosts the shadow; the gap to the chip stays 16. -->
+         themes because the popup is its own window (a translucent brush would show the desktop);
+         it carries the composited colours of the device chips it drops out of (SlotBrush +
+         SetBorderBrush over the card, see ThemeManager.MenuSurfaceBrush / MenuBorderBrush), with
+         the same 8px radius and 1px hairline, so the menu reads as the chip stretched upward.
+         Every row is a chip-styled slot (MenuItemButtonStyle: radius 6, 2px inset, MenuHoverBrush
+         hover, same ink/label colours). MenuFade only animates the entrance/exit. The transparent
+         margin hosts the shadow; the gap to the chip stays 16. -->
     <Popup x:Name="DevicePopup" Placement="Top" AllowsTransparency="True" StaysOpen="True"
            PopupAnimation="None" VerticalOffset="-15" Closed="DevicePopup_Closed">
       <Grid x:Name="MenuFade" Margin="16,10,16,18" Opacity="0">

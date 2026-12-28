@@ -208,13 +208,11 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
 
-        // Only the card itself may swallow clicks: the layered window's upper area (and the gap
-        // below the card) must fall through to whatever is underneath, like the native flyout.
-        Root.MouseMove += (_, e) =>
-        {
-            bool hit = IsPointInCard(e.GetPosition(this));
-            if (Root.IsHitTestVisible != hit) Root.IsHitTestVisible = hit;
-        };
+        // Note: the window's transparent upper area and the gap below the card already fall
+        // through to whatever is underneath (WPF layered windows pass clicks on pixels with alpha 0
+        // to the window below). Never toggle IsHitTestVisible from MouseMove: the pointer can leave
+        // the window while the cursor is over the card and the root would stay un-hittable, making
+        // the sliders, device chips and the settings button dead until the app is restarted.
 
         // Keep the real-time acrylic backdrop glued to the card's visible rect through every
         // slide, page resize and menu animation frame.
@@ -533,6 +531,27 @@ public partial class MainWindow : Window
         _openRefreshGen = gen;
         _openRefreshTimer.Interval = openDur + TimeSpan.FromMilliseconds(20);
         _openRefreshTimer.Start();
+
+        // The panel was just built from the live sessions, but a freshly added row is only laid out
+        // now: re-measure in the same frame as the window is shown (before it paints) so the card
+        // rises directly to its final height with the new row already inside.
+        if (!_settingsShown)
+        {
+            try
+            {
+                AppList.UpdateLayout();
+                double h = MainPageTotalHeight();
+                if (Math.Abs(h - Stage.Height) > 0.6 && Stage.Height > 0)
+                {
+                    _sizeGen++;
+                    Stage.BeginAnimation(HeightProperty, null);
+                    Stage.Height = h;
+                    _mainHeight = h;
+                    Reposition();
+                }
+            }
+            catch { }
+        }
     }
 
     /// <summary>Called from the low-level mouse hook on tray-icon press, before focus changes.</summary>
@@ -2086,6 +2105,17 @@ public partial class MainWindow : Window
         if (settings) LoadSettingsUi();
 
         Stage.BeginAnimation(HeightProperty, null);
+        // A newly added session row (or the last one going away) sits in AppList with an explicit
+        // Height but is not laid out yet: Measure() can report the previous row count (e.g. 207
+        // instead of 257), so the card would open at last time's height and visibly jump when the
+        // new row lays out. Force the pending layout before reading the height so the card opens
+        // directly at its final height with every row already inside.
+        try
+        {
+            AppList.UpdateLayout();
+            if (settings) SettingsPanel.UpdateLayout();
+        }
+        catch { }
         double target = settings ? SettingsTotalHeight() : MainPageTotalHeight();
         if (!settings) _mainHeight = target;
         Stage.Height = target;
