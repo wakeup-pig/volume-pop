@@ -105,6 +105,7 @@ public partial class MainWindow : Window
     private bool _isOpen;
     private bool _closing;
     private int _animGen;
+    private int _genAtClose;
     private long _lastTrayClickTick = long.MinValue / 2;
     private long _openUntil;
     private DispatcherTimer _openRefreshTimer = null!;
@@ -204,8 +205,16 @@ public partial class MainWindow : Window
         KeysPane.RenderTransform = new TranslateTransform();
         // SettingsTotalHeight() measures lazily on first open instead of during logon.
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+        _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Refresh();
+
+        // Only the card itself may swallow clicks: the layered window's upper area (and the gap
+        // below the card) must fall through to whatever is underneath, like the native flyout.
+        Root.MouseMove += (_, e) =>
+        {
+            bool hit = IsPointInCard(e.GetPosition(this));
+            if (Root.IsHitTestVisible != hit) Root.IsHitTestVisible = hit;
+        };
 
         // Keep the real-time acrylic backdrop glued to the card's visible rect through every
         // slide, page resize and menu animation frame.
@@ -457,9 +466,6 @@ public partial class MainWindow : Window
         }
         _openUntil = Environment.TickCount64 + (long)openDur.TotalMilliseconds;
 
-        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
-        BeginAnimation(OpacityProperty, null);
-
         if (!wasVisible)
         {
             // The window always sits at its final spot (bottom edge on the taskbar's top edge) and
@@ -483,8 +489,8 @@ public partial class MainWindow : Window
         else
         {
             // Reversing a close in flight: keep its current position/opacity so there is no flash.
-            CardSlide.Y = currentY;
-            Opacity = currentOpacity;
+            // The running close animations stay attached and the entrance below simply retargets
+            // them from their current animated values (no detach -> snap -> reattach blink).
             Reposition();
         }
 
@@ -492,7 +498,7 @@ public partial class MainWindow : Window
         Topmost = true;
         KeepTopmost();
 
-        double from = CardSlide.Y;
+        double from = wasVisible ? CardSlide.Y : SlideDistance();
         var slide = new DoubleAnimation(from, 0, openDur)
         {
             // Fast lift-off followed by a long soft landing, like the native taskbar flyouts
@@ -507,7 +513,8 @@ public partial class MainWindow : Window
         CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
 
         // The surface fades in while it rises so the leading edge never pops in as a hard line.
-        var fade = new DoubleAnimation(Opacity, 1, TimeSpan.FromMilliseconds(Math.Min(150, openDur.TotalMilliseconds)))
+        double fadeFrom = wasVisible ? Opacity : 0;
+        var fade = new DoubleAnimation(fadeFrom, 1, TimeSpan.FromMilliseconds(Math.Min(150, openDur.TotalMilliseconds)))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         };
@@ -624,10 +631,39 @@ public partial class MainWindow : Window
     /// <summary>Re-applies the live acrylic tint after a light/dark theme switch.</summary>
     public void RefreshAcrylic() => AcrylicBackdrop.SetDark(ThemeManager.IsDark);
 
-    /// <summary>Immediate dismissal for a real click outside the flyout and tray icon.</summary>
-    public void CloseFromOutsideClick()
+    /// <summary>
+    /// True when a point (window DIPs) lies on the visible card. Used both for the root hit-test
+    /// and to ignore the mouse hook's "outside click" report for presses on the card, whose
+    /// window rectangle is much larger than the card itself.
+    /// </summary>
+    private bool IsPointInCard(Point p)
     {
-        if (IsVisible && !_closing) HidePanel();
+        double stageH = Stage.ActualHeight > 0 ? Stage.ActualHeight : Stage.Height;
+        double stageTop = Height - stageH;
+        double pad = 0.5;
+        double left = Card.Margin.Left - pad;
+        double right = Width - Card.Margin.Right + pad;
+        double top = stageTop + Card.Margin.Top + CardSlide.Y - pad;
+        double bottom = top + Math.Max(0, stageH - Card.Margin.Top - Card.Margin.Bottom) + pad * 2;
+        return p.X >= left && p.X <= right && p.Y >= top && p.Y <= bottom;
+    }
+
+    /// <summary>
+    /// Mouse-hook report of a click that is not on the tray icon. A click that landed on the card
+    /// itself is never an "outside" click — the layered window's rectangle is taller than the card,
+    /// so the hook cannot tell by rectangle alone. Only a genuine click outside dismisses at once.
+    /// </summary>
+    public void CloseFromOutsideClick(int x, int y)
+    {
+        if (!IsVisible || _closing) return;
+        try
+        {
+            var (sx, sy) = DpiScale();
+            var p = PointFromScreen(new Point(x / sx, y / sy));
+            if (IsPointInCard(p)) return;
+        }
+        catch { }
+        HidePanel();
     }
 
     /// <summary>
@@ -844,6 +880,7 @@ public partial class MainWindow : Window
         double stageNow = Stage.ActualHeight > 0 ? Stage.ActualHeight : Stage.Height;
         Stage.BeginAnimation(HeightProperty, null);
         Stage.Height = stageNow;
+        _genAtClose = gen;
 
         // Slide the whole card down behind the taskbar's top edge while it dissolves, so the
         // dismissal reads as one soft motion instead of a long hard slide. If the card was only
@@ -867,7 +904,7 @@ public partial class MainWindow : Window
         };
         fade.Completed += (_, _) =>
         {
-            if (gen != _animGen) return;
+            if (gen != _animGen || !_closing) return;
             FinishHide();
         };
         CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
@@ -882,6 +919,7 @@ public partial class MainWindow : Window
 
     private void FinishHide()
     {
+        if (_isOpen || _animGen != _genAtClose) return; // a reopen already took over
         _closing = false;
         _animGen++;
         _openRefreshTimer.Stop();
@@ -1196,6 +1234,13 @@ public partial class MainWindow : Window
     private void GlideToContentHeight()
     {
         double to = MainPageTotalHeight();
+        // A freshly added row sits in AppList with an explicit Height but is not laid out yet until
+        // the next layout pass: Measure() on the page can report the OLD desired height (rows=0,
+        // 207 instead of 257). Measure() normally invalidates AppList's measure and re-measures
+        // via UpdateLayout(); force the pending layout now so the height is never taken from the
+        // pre-row tree (that left the card 50 px short and the device bar below the clip).
+        try { AppList.UpdateLayout(); } catch { }
+        to = Math.Max(to, MainPageTotalHeight());
         _mainHeight = to;
         double from = Stage.ActualHeight;
         if (Math.Abs(to - from) < 0.6) return;

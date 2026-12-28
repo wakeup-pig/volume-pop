@@ -43,53 +43,85 @@ public partial class App : Application
         }
 
         // Register the tray icon FIRST, before any settings / audio / XAML work: Explorer's
-        // Shell_NotifyIcon call is the slowest single startup step (~170 ms), so showing the icon
-        // immediately makes the app feel live at logon while the rest initialises right after.
+        // Shell_NotifyIcon call is the slowest single startup step, so the icon is on screen as
+        // early as the runtime allows.
         CreateTray();
 
-        ThemeManager.Apply();
+        // Only the tiny settings file is read synchronously. Theme resources, audio (COM), the
+        // main window's XAML and the shell refresh are all created/run in later dispatcher steps,
+        // so logon never blocks the icon or a click and a click right after boot cannot race them.
         Settings = new SettingsService();
 
-        Audio = new AudioService();
-        Audio.HiddenApps = () => Settings.Current.HiddenApps;
-        Audio.DefaultDeviceChanged += OnDefaultDeviceChanged;
-        EnsureMain();
+        // Hotkeys (read straight from settings, no window needed yet).
+        ApplyHotkeys();
 
-        try
-        {
-            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
-        }
-        catch { }
-
-        // Optional command line: --show opens the panel right away (handy for testing).
-        if (e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase)))
-            EnsureMain().ShowNearTray();
-
-        // One-time work after the tray icon is visible: auto-start entry, shortcuts, the initial
-        // volume / tray icon sync and the first-use audio caches for an instant first open.
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+        // After the icon is registered: palette, audio notifier and the window itself, in one
+        // step right after the startup frame (DispatcherPriority.Send runs as soon as that frame
+        // ends, before any further input). This keeps the Explorer icon hand-off first, makes the
+        // very first click/hotkey after logon open instantly, and never lets the shell work below
+        // sit ahead of a click.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, new Action(() =>
         {
             try
             {
-                Settings.ApplyAutoStart();
-                if (ShortcutService.Ensure(Settings.Current)) Settings.Save();
-                ShortcutService.NotifyIconRefresh();
-                SyncTrayFromDevice();
-                _window?.WarmUp();
+                ThemeManager.Apply();
+                EnsureAudio();
+                try { SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged; } catch { }
+                if (_window == null) EnsureMain();
             }
             catch { }
         }));
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            try { ScheduleStartupTasks(); } catch { }
+        }));
+
+        if (e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Optional command line: --show opens the panel right away (handy for testing).
+            ThemeManager.Apply();
+            EnsureMain().ShowNearTray();
+        }
+}
+
+    /// <summary>
+    /// After the icon is registered (first time or after an Explorer restart): re-read the default
+    /// output and mirror its glyph/tooltip. Runs one weak interval later so it never sits in the
+    /// click path at logon.
+    /// </summary>
+    private void StartPostAddSync()
+    {
+        try
+        {
+            // Never in the click path: wait briefly, then mirror the output glyph/tooltip.
+            var t = new System.Windows.Threading.DispatcherTimer(
+                System.Windows.Threading.DispatcherPriority.Background,
+                System.Windows.Threading.Dispatcher.CurrentDispatcher)
+            { Interval = TimeSpan.FromMilliseconds(30) };
+            t.Tick += (_, _) =>
+            {
+                t.Stop();
+                try { EnsureAudio(); SyncTrayFromDevice(); } catch { }
+            };
+            t.Start();
+        }
+        catch { }
     }
 
     private void ApplyHotkeys()
     {
-        if (_tray == null || _window == null) return;
+        if (_tray == null) return;
+        if (Settings == null) return;
         try
         {
+            var cfg = _window != null ? null : Settings.Current;
             var specs = new[]
             {
-                _window.OutputHotkey, _window.InputHotkey, _window.PanelHotkey,
-                _window.SpeakerMuteHotkey, _window.MicMuteHotkey
+                _window?.OutputHotkey ?? cfg?.OutputHotkey,
+                _window?.InputHotkey ?? cfg?.InputHotkey,
+                _window?.PanelHotkey ?? cfg?.PanelHotkey,
+                _window?.SpeakerMuteHotkey ?? cfg?.SpeakerMuteHotkey,
+                _window?.MicMuteHotkey ?? cfg?.MicMuteHotkey
             };
             for (int id = 1; id <= specs.Length; id++)
             {
@@ -99,6 +131,14 @@ public partial class App : Application
             }
         }
         catch { }
+    }
+
+    private void EnsureAudio()
+    {
+        if (Audio != null) return;
+        Audio = new AudioService();
+        Audio.HiddenApps = () => Settings.Current.HiddenApps;
+        Audio.DefaultDeviceChanged += OnDefaultDeviceChanged;
     }
 
     private void OnGlobalHotkey(int id)
@@ -120,7 +160,8 @@ public partial class App : Application
     private MainWindow EnsureMain()
     {
         if (_window != null) return _window;
-        _window = new MainWindow(Settings, Audio, OnOutputVolumeRead);
+        EnsureAudio();
+        _window = new MainWindow(Settings, Audio!, OnOutputVolumeRead);
         MainWindow = _window;
         _window.TrayCenterX = () => _tray?.IconCenterX();
         _window.IsTrayMenuOpen = () => _trayMenu != null;
@@ -142,6 +183,9 @@ public partial class App : Application
             _trayPointerOnOverflow = IsOverflowFlyoutUnderCursor();
             _window?.NoteTrayPointerDown();
         };
+        // Hotkeys are live from the very first moment after the tray icon exists (and again if
+        // Explorer restarts and the icon is re-added).
+        _tray.IconAdded += () => StartPostAddSync();
         _tray.TrayRightPointerDown += () => _trayMenu?.SuppressDeactivate(350);
         _tray.LeftClick += () =>
         {
@@ -151,7 +195,7 @@ public partial class App : Application
         };
         _tray.RightClick += ShowTrayMenu;
         _tray.ThemeChanged += QueueThemeRefresh;
-        _tray.OutsideClick += () => _window?.CloseFromOutsideClick();
+        _tray.OutsideClick += (x, y) => _window?.CloseFromOutsideClick(x, y);
         _tray.IsInsidePanel = IsInsideFlyout;
         _tray.MiddleClick += () => EnsureMain().HandleTrayMiddleClick();
         _tray.Wheel += delta => EnsureMain().AdjustTrayWheel(delta);
@@ -159,6 +203,60 @@ public partial class App : Application
 
     private TrayMenuWindow? _trayMenu;
     private bool _trayPointerOnOverflow;
+
+    /// <summary>
+    /// Idle work after the panel exists (auto-start entry, shortcuts, initial volume + icon sync,
+    /// first-use caches), split into small pieces spaced over the first seconds after logon so a
+    /// click right after boot is never stuck behind a long COM / shell call.
+    /// </summary>
+    private void ScheduleStartupTasks()
+    {
+        // Wait until the icon has actually been handed to Explorer (Explorer can be slow right
+        // after logon, so the very first add may be retried), then run the remaining work in
+        // small background steps: nothing here may delay the icon, a click or the first open.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(() =>
+        {
+            var t = new System.Windows.Threading.DispatcherTimer(
+                System.Windows.Threading.DispatcherPriority.Background,
+                System.Windows.Threading.Dispatcher.CurrentDispatcher)
+            { Interval = TimeSpan.FromMilliseconds(TrayReady() ? 120 : 900) };
+            int stage = 0;
+            t.Tick += (_, _) =>
+            {
+                try
+                {
+                    if (!TrayReady()) return;
+                    switch (stage++)
+                    {
+                        case 0:
+                            try { Settings.ApplyAutoStart(); } catch { }
+                            t.Interval = TimeSpan.FromMilliseconds(1200);
+                            break;
+                        case 1:
+                            // Tray glyph / tooltip for the current output (idle fast path).
+                            try { SyncTrayFromDevice(); } catch { }
+                            break;
+                        case 2:
+                            try { if (ShortcutService.Ensure(Settings.Current)) Settings.Save(); } catch { }
+                            break;
+                        case 3:
+                            try { ShortcutService.NotifyIconRefresh(); } catch { }
+                            break;
+                        case 4:
+                            try { _window?.WarmUp(); } catch { }
+                            break;
+                        default:
+                            t.Stop();
+                            break;
+                    }
+                }
+                catch { }
+            };
+            t.Start();
+        }));
+    }
+
+    private bool TrayReady() => _tray is { IconRegistered: true };
 
     /// <summary>True when the cursor is over Explorer's tray overflow flyout (hidden-icons panel).</summary>
     private static bool IsOverflowFlyoutUnderCursor()
@@ -228,6 +326,7 @@ public partial class App : Application
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                EnsureAudio();
                 if (flow == DataFlow.Render) { _tipDeviceName = null; SyncTrayFromDevice(); }
                 else _window?.RefreshNow();
                 _window?.OnDefaultDeviceChanged(flow == DataFlow.Render, flow == DataFlow.Capture);
@@ -267,6 +366,7 @@ public partial class App : Application
     {
         try
         {
+            EnsureAudio();
             var dev = Audio.DefaultOutput();
             bool? muted = Audio.TryGetMute(dev);
             double? volume = Audio.TryGetVolume(dev);
@@ -340,6 +440,7 @@ public partial class App : Application
         if (_tipDeviceName != null) return _tipDeviceName;
         try
         {
+            EnsureAudio();
             string? name = Audio.DefaultOutput()?.FriendlyName;
             if (string.IsNullOrWhiteSpace(name)) return "扬声器";
             int open = name.IndexOf('('), close = name.LastIndexOf(')');
@@ -455,7 +556,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
-        try { Audio.DefaultDeviceChanged -= OnDefaultDeviceChanged; } catch { }
+        try { if (Audio != null) Audio.DefaultDeviceChanged -= OnDefaultDeviceChanged; } catch { }
         UnhookDefaultOutput();
         try { _tray?.Dispose(); } catch { }
         try { _mutex?.ReleaseMutex(); } catch { }

@@ -55,8 +55,14 @@ public sealed class TrayIconHost : IDisposable
     /// </summary>
     public event Action? ThemeChanged;
 
-    /// <summary>Raised on a real mouse click outside the tray icon and the flyout (immediate dismissal).</summary>
-    public event Action? OutsideClick;
+    /// <summary>Raised with the physical screen point of a real mouse press outside the tray icon and the flyout.</summary>
+    public event Action<int, int>? OutsideClick;
+
+    /// <summary>Raised when the notification icon was (re-)registered with Explorer.</summary>
+    public event Action? IconAdded;
+
+    /// <summary>True once Explorer accepted the icon (after the first successful add or re-add).</summary>
+    public bool IconRegistered => _iconAdded;
 
     /// <summary>Raised on tray-icon button-down, before focus changes, so rapid clicks are never lost.</summary>
     public event Action? TrayPointerDown;
@@ -78,6 +84,7 @@ public sealed class TrayIconHost : IDisposable
     private Drawing.Icon _icon;
     private string _tip;
     private bool _disposed;
+    private bool _iconAdded;
 
     public TrayIconHost(string tooltip, Drawing.Icon? icon)
     {
@@ -128,6 +135,12 @@ public sealed class TrayIconHost : IDisposable
     private void Add()
     {
         if (_disposed) return;
+        // The mouse hook compares the raw cursor point (physical pixels) with Shell_NotifyIconGetRect.
+        // The shell can report that rect in virtualised coordinates when the process is not yet
+        // per-monitor DPI aware (manifest not applied before the first shell call, e.g. at logon),
+        // which made every press fail the "over the icon" test (outside click -> no toggle on
+        // the very first clicks). Force awareness first and verify the rect against the real
+        // cursor once the icon is in place.
         var data = MakeData(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
         if (NativeMethods.Shell_NotifyIconW(NIM_ADD, ref data))
         {
@@ -136,6 +149,11 @@ public sealed class TrayIconHost : IDisposable
             ver.uFlags = 0;
             NativeMethods.Shell_NotifyIconW(NIM_SETVERSION, ref ver);
             _addRetry?.Stop();
+            if (!_iconAdded)
+            {
+                _iconAdded = true;
+                try { IconAdded?.Invoke(); } catch { }
+            }
             return;
         }
         // At logon the taskbar may not be ready yet: retry shortly instead of waiting for the
@@ -254,7 +272,10 @@ public sealed class TrayIconHost : IDisposable
             try
             {
                 var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-                if (IsOverIcon(info.pt))
+                // A single press is over the icon or not — never ask Explorer twice (the icon can
+                // move between the two queries, e.g. while the tray is rearranging at logon).
+                bool overIcon = IsOverIcon(info.pt);
+                if (overIcon)
                 {
                     if (wParam == (IntPtr)0x0201) { try { TrayPointerDown?.Invoke(); } catch { } }
                     else if (wParam == (IntPtr)0x0204) { try { TrayRightPointerDown?.Invoke(); } catch { } }
@@ -262,12 +283,15 @@ public sealed class TrayIconHost : IDisposable
                 // Any real click outside the icon and flyout dismisses immediately, EXCEPT clicks
                 // inside Windows Settings / theme tools: those go through Deactivated's deferred
                 // close so the theme broadcast can cancel it and keep the flyout open.
-                if (!IsOverIcon(info.pt) && IsInsidePanel?.Invoke(info.pt.X, info.pt.Y) != true
+                if (!overIcon && IsInsidePanel?.Invoke(info.pt.X, info.pt.Y) != true
                     && !IsSettingsOrThemeWindow(info.pt))
                 {
                     var handler = OutsideClick;
                     if (handler != null)
-                        _dispatcher.BeginInvoke(new Action(() => { if (!_disposed) handler(); }));
+                    {
+                        int px = info.pt.X, py = info.pt.Y;
+                        _dispatcher.BeginInvoke(new Action(() => { if (!_disposed) handler(px, py); }));
+                    }
                 }
             }
             catch { }
@@ -346,8 +370,38 @@ public sealed class TrayIconHost : IDisposable
             uID = TrayId
         };
         if (NativeMethods.Shell_NotifyIconGetRect(ref id, out var r) != 0) return false;
-        return pt.X >= r.left && pt.X < r.right && pt.Y >= r.top && pt.Y < r.bottom;
+        if (pt.X >= r.left && pt.X < r.right && pt.Y >= r.top && pt.Y < r.bottom) return true;
+        // Normally the rect is physical pixels (the process is per-monitor DPI aware). Should the
+        // shell hand back a DPI-virtualised rect (rare: cached while the process was not yet
+        // aware), every press would look "outside the icon" and the first clicks after start would
+        // do nothing. Fall back to the OS hit-test: the cursor is over our icon when the window
+        // under it is not the taskbar itself (Explorer's icon WindowFromPoint is the hidden
+        // "SysPixels"/icon host, never a Shell_TrayWnd child we could mistake for our own UI).
+        try
+        {
+            var h = WindowFromPoint(pt);
+            if (h == IntPtr.Zero) return false;
+            var cls = new StringBuilder(128);
+            GetClassNameW(h, cls, cls.Capacity);
+            string name = cls.ToString();
+            // Explorer's tray icon windows: SysPixels / SysListView32 (overflow) / TrayNotifyWnd
+            // hosts the icons; anything that belongs to VolumePop itself is handled elsewhere.
+            if (name.StartsWith("SysPixels", StringComparison.OrdinalIgnoreCase) ||
+                name.IndexOf("NotifyIcon", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                var root = GetAncestor(h, 2);
+                var rcls = new StringBuilder(128);
+                GetClassNameW(root, rcls, rcls.Capacity);
+                if (!rcls.ToString().StartsWith("VolumePop", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+        }
+        catch { }
+        return false;
     }
+
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(NativeMethods.POINT pt);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
 
     public void Dispose()
     {

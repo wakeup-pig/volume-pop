@@ -18,7 +18,10 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
 
-  <Grid>
+  <Grid x:Name="Root">
+    <Grid.Background>
+      <SolidColorBrush Color="Transparent" Opacity="0"/>
+    </Grid.Background>
     <!-- Stage is bottom-aligned inside a window that is always tall enough for the tallest page.
          Only Stage.Height animates: the layered window itself is never resized per frame, which
          keeps page transitions perfectly smooth. -->
@@ -393,19 +396,20 @@
     </Grid>
 
     <!-- ============ device dropdown (always opens upward) ============ -->
-    <!-- Self-drawn card + soft downward shadow (no acrylic backdrop): the DWM acrylic drop
-         shadow is much wider/darker than the native dropdown. MenuTint carries the 87%
-         translucency for the whole card (fill + hairline + shadow), so the shadow never shows
-         through the fill. The transparent margin hosts the shadow; the gap to the chip stays 16. -->
+    <!-- Self-drawn opaque card + soft downward shadow (no acrylic backdrop): the DWM acrylic drop
+         shadow is much wider/darker than the native dropdown. The fill is fully opaque in both
+         themes (light near-white / dark native quick-settings grey) so the background never
+         shows through the menu; MenuFade only animates the entrance/exit. The transparent margin
+         hosts the shadow; the gap to the chip stays 16. -->
     <Popup x:Name="DevicePopup" Placement="Top" AllowsTransparency="True" StaysOpen="True"
            PopupAnimation="None" VerticalOffset="-15" Closed="DevicePopup_Closed">
       <Grid x:Name="MenuFade" Margin="16,10,16,18" Opacity="0">
-        <Grid x:Name="MenuTint" Opacity="0.87">
+        <Grid x:Name="MenuTint" Opacity="1">
           <Border x:Name="MenuBorder" Background="{DynamicResource MenuSurfaceBrush}"
                   BorderBrush="{DynamicResource MenuBorderBrush}" BorderThickness="1"
                   CornerRadius="8" Padding="0,4">
             <Border.Effect>
-              <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.24" Color="#000000"/>
+              <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.18" Color="#000000"/>
             </Border.Effect>
             <Border.RenderTransform>
               <TranslateTransform x:Name="MenuSlide" Y="0"/>

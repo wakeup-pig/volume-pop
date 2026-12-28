@@ -17,32 +17,33 @@ public static class ThemeManager
         ("InkBrush",         "#1A1A1A", "#FFFFFF"),
         ("TrackBrush",       "#8A8A8A", "#9A9A9C"),
         ("PctBrush",         "#1A1A1A", "#FFFFFF"),
-        ("DividerBrush",     "#E1E1E3", "#3A3A3A"),
+        ("DividerBrush",     "#E1E1E3", "#24FFFFFF"),
         ("LiveBrush",        "#14B82C", "#3EDB57"),
-        ("HoverBrush",       "#E4E4E8", "#3A3A3A"),
+        ("HoverBrush",       "#E4E4E8", "#1AFFFFFF"),
         ("HoverFaintBrush",  "#14000000", "#14FFFFFF"),
-        ("MenuHoverBrush",   "#E6E6E8", "#3A3A3A"),
+        ("MenuHoverBrush",   "#E6E6E8", "#20FFFFFF"),
         ("SubTextBrush",     "#7A7A7E", "#C5C5C5"),
         ("ChipLabelBrush",   "#4A4A4F", "#D0D0D0"),
         ("RadioRingBrush",   "#8A8A90", "#A0A0A0"),
         ("SegmentOnBrush",   "#FFFFFF", "#FFFFFF"), // overwritten with an accent-contrast ink
         // Native Win11 tiles are translucent over the acrylic surface (~47% white) so the
         // wallpaper softly tints them instead of looking pure white, with a faint 1px stroke.
-        ("SetCardBrush",     "#78FFFFFF", "#28FFFFFF"),
-        ("SetBorderBrush",   "#24000000", "#22FFFFFF"),
+        ("SetCardBrush",     "#78FFFFFF", "#14FFFFFF"),
+        ("SetBorderBrush",   "#24000000", "#12FFFFFF"),
         ("SetLineBrush",     "#14000000", "#12FFFFFF"),
-        ("SwitchOffBrush",   "#C9C9CD", "#5C5C5C"),
+        ("SwitchOffBrush",   "#C9C9CD", "#9A9A9A"),
         ("ThumbStrokeBrush", "#66000000", "#66000000"),
-        ("SlotBrush",        "#78FFFFFF", "#28FFFFFF"),
-        ("SlotHoverBrush",   "#98FFFFFF", "#38FFFFFF"),
-        ("SlotPressedBrush", "#68E8E8E8", "#44FFFFFF"),
+        ("SlotBrush",        "#78FFFFFF", "#14FFFFFF"),
+        ("SlotHoverBrush",   "#98FFFFFF", "#20FFFFFF"),
+        ("SlotPressedBrush", "#68E8E8E8", "#12FFFFFF"),
         ("OsdBrush",         "#A0FFFFFF", "#14FFFFFF"),
-        // Self-drawn surfaces (no DWM backdrop) for the compact pills and the device dropdown:
-        // opaque fill + whole-card Opacity, so the soft WPF shadow never shows through the fill.
-        ("OsdSurfaceBrush",  "#F7F7F7",   "#2A2A2A"),
-        ("MenuSurfaceBrush", "#F5F5F5",   "#242424"),
-        ("MenuBorderBrush",  "#A3A3A3",   "#4D4D4D"),
-        ("OsdBorderBrush",   "#E3E3E3",   "#454545"),
+        // Self-drawn surfaces (no DWM backdrop) for the compact pills and the device dropdown.
+        // Light: near-white fill, the whole card carries the translucency. Dark: native quick-settings
+        // surface (~RGB 42,42,43) with visible 1px strokes, no see-through tint.
+        ("OsdSurfaceBrush",  "#F7F7F7",   "#2C2C2E"),
+        ("MenuSurfaceBrush", "#F5F5F5",   "#2A2A2C"),
+        ("MenuBorderBrush",  "#A3A3A3",   "#3C3C3E"),
+        ("OsdBorderBrush",   "#E3E3E3",   "#3C3C3E"),
         ("OsdInkBrush",      "#000000",   "#FFFFFF"),
         ("OsdTrackBrush",    "#8A8A8A", "#9A9A9C"),
         ("OsdFillBrush",     "#0067C0", "#4CC2FF"),

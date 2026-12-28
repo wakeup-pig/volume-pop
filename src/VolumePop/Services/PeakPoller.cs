@@ -15,21 +15,23 @@ public sealed class PeakPoller : IDisposable
 {
     private static readonly Dictionary<string, float> Empty = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly Thread _thread;
+    private Thread? _thread;
     private readonly ManualResetEventSlim _wake = new(false);
     private volatile bool _active;
     private volatile Dictionary<int, string> _pidMap = new();
     private volatile Dictionary<string, float> _levels = Empty;
 
-    public PeakPoller()
+    private void EnsureThread()
     {
-        _thread = new Thread(Loop)
+        if (_thread != null) return;
+        var t = new Thread(Loop)
         {
             IsBackground = true,
             Name = "VolumePop.PeakPoller"
         };
-        _thread.SetApartmentState(ApartmentState.MTA);
-        _thread.Start();
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+        _thread = t;
     }
 
     /// <summary>PID → row key map (a grouped app may own several PIDs). Replaced atomically.</summary>
@@ -37,13 +39,18 @@ public sealed class PeakPoller : IDisposable
 
     public void Start()
     {
+        EnsureThread();
         _active = true;
         _wake.Set();
     }
 
     public void Stop()
     {
+        // Only flag it: the MTA thread notices within one tick and releases the COM objects
+        // itself (releasing an MTA apartment's objects from the UI thread is a cross-apartment call).
         _active = false;
+        // Reset the wake signal so the idle branch parks on _wake.Wait() instead of spinning on
+        // an already-set event (the previous Start() set it and nothing consumed it).
         _wake.Reset();
     }
 
@@ -67,8 +74,12 @@ public sealed class PeakPoller : IDisposable
                 device = null;
                 deviceId = "";
                 refresh = true;
-                // Idle: sleep until the flyout opens again (no polling at all while hidden).
-                _wake.Wait(300);
+                // Idle: block until the flyout opens again (no polling and no CPU while hidden).
+                // Start() sets _wake; Stop() resets it. Loop briefly in case a stale Set remains.
+                _wake.Wait();
+                // Consume the signal Only if we are still idle; if Start() raced in just after
+                // Wait() returned, leave it set so the next tick runs immediately.
+                if (!_active) _wake.Reset();
                 continue;
             }
 
@@ -166,6 +177,6 @@ public sealed class PeakPoller : IDisposable
     public void Dispose()
     {
         _active = false;
-        try { _thread.Join(120); } catch { }
+        try { _thread?.Join(120); } catch { }
     }
 }
