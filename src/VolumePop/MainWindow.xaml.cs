@@ -462,6 +462,12 @@ public partial class MainWindow : Window
         // for the length of the entrance and then have the card shrink away.
         if (!showSettings) PruneDeadRows();
         SnapPage(showSettings);
+        // The device values are written straight into the (still invisible) controls before the
+        // first frame, so the card shows the volume as it is right now from the very first frame.
+        // The cached slider value can be outdated (the volume was changed while the flyout was
+        // hidden, e.g. with the wheel over the tray icon); the full scan below still fills in
+        // rows / chips once the slide has settled.
+        if (!showSettings) SyncDeviceValuesNow();
 
         bool wasVisible = IsVisible;
         bool reversing = _closing; // a close was still in flight when the user clicked again
@@ -552,6 +558,55 @@ public partial class MainWindow : Window
         _openRefreshTimer.Start();
         // SnapPage() laid the card out from the pruned rows above, so it already rises at its
         // final height; the deferred Refresh(force:true) only fills in live values.
+    }
+
+    /// <summary>
+    /// Writes the current default output / input volume and mute state into the main page controls
+    /// (cheap endpoint reads only — no session scan). Used right before an open so the entrance
+    /// never shows the previous volume first.
+    /// </summary>
+    private void SyncDeviceValuesNow()
+    {
+        bool prevLoading = _loading;
+        _loading = true;
+        try
+        {
+            var outDev = _audio.DefaultOutput();
+            if (outDev != null)
+            {
+                if (!_spkDragging)
+                {
+                    double? v = _audio.TryGetVolume(outDev);
+                    if (v.HasValue)
+                    {
+                        if (Math.Abs(SpkSlider.Value - v.Value) > 0.05) SpkSlider.Value = v.Value;
+                        string pct = $"{(int)Math.Round(v.Value)}";
+                        if (SpkPct.Text != pct) SpkPct.Text = pct;
+                    }
+                }
+                SetDeviceMute(SpkGlyph, SpkMuteBtn, SpkSlider, SpkPct, ref _lastSpkMuted, _audio.TryGetMute(outDev), "\uE767", "\uE74F");
+            }
+            var inDev = _audio.DefaultInput();
+            if (inDev != null)
+            {
+                if (!_micDragging)
+                {
+                    double? v = _audio.TryGetVolume(inDev);
+                    if (v.HasValue)
+                    {
+                        if (Math.Abs(MicSlider.Value - v.Value) > 0.05) MicSlider.Value = v.Value;
+                        string pct = $"{(int)Math.Round(v.Value)}";
+                        if (MicPct.Text != pct) MicPct.Text = pct;
+                    }
+                }
+                SetDeviceMute(MicGlyph, MicMuteBtn, MicSlider, MicPct, ref _lastMicMuted, _audio.TryGetMute(inDev), "\uE720", "\uEC54");
+            }
+        }
+        catch
+        {
+            // keep the cached values if a device disappears mid-read
+        }
+        finally { _loading = prevLoading; }
     }
 
     /// <summary>Called from the low-level mouse hook on tray-icon press, before focus changes.</summary>
@@ -724,15 +779,18 @@ public partial class MainWindow : Window
     /// </summary>
     public void OnDefaultOutputVolumeChanged(bool muted, double volumePercent)
     {
-        if (!IsVisible || _closing) return;
+        // No early return while the flyout is hidden: the controls keep the live value in place
+        // (they stay laid out between opens), so the next open already shows the current volume
+        // from its first frame instead of the value from when it last closed.
         try
         {
             // A volume change is never a reason to dismiss the flyout: it can coincide with a
             // deactivate (e.g. a media key / the system OSD taking focus). The device menu is an
             // owned popup and stays glued to the card.
-            SuppressDeactivate(1500);
+            if (IsVisible && !_closing) SuppressDeactivate(1500);
             SetDeviceMute(SpkGlyph, SpkMuteBtn, SpkSlider, SpkPct, ref _lastSpkMuted, muted, "\uE767", "\uE74F");
             if (_spkDragging) return; // our own slider already tracks the pointer
+            bool prevLoading = _loading;
             _loading = true;
             try
             {
@@ -741,7 +799,7 @@ public partial class MainWindow : Window
                 string pct = $"{(int)Math.Round(v)}";
                 if (SpkPct.Text != pct) SpkPct.Text = pct;
             }
-            finally { _loading = false; }
+            finally { _loading = prevLoading; }
         }
         catch { }
     }
@@ -769,11 +827,11 @@ public partial class MainWindow : Window
         if (!m.HasValue) return;
         bool muted = !m.Value;
         double v = _audio.TryGetVolume(dev) ?? 0;
-        // The tray glyph is driven by the endpoint notification that the mute write below raises
-        // (OnVolumeNotification -> SetTrayVolume), on the same UI frame. Forcing the state here as
-        // well made a second, identical icon update right behind it — Explorer then throttled or
-        // dropped the pair, so the crossed speaker appeared late and the restore lagged too.
         _audio.SetMute(dev, muted);
+        // Mirror the new state onto the tray glyph immediately, in the same call as the mute
+        // write (no waiting for the endpoint notification). SetTrayVolume de-duplicates, so the
+        // notification that follows with the same state does not send a second icon update.
+        _outputSync?.Invoke(dev, muted, v);
         // OnDefaultOutputVolumeChanged (from the notification) keeps an open flyout in sync;
         // Refresh() only when it is hidden so the cached row values stay current for the next open.
         if (IsVisible) Refresh();

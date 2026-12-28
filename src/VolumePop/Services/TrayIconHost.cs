@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -11,8 +12,9 @@ namespace VolumePop.Services;
 /// Owns the notification-area icon through Shell_NotifyIcon (v4 callbacks) so left / right /
 /// middle clicks arrive directly and the icon + tooltip can be updated with full control.
 /// Windows does not forward wheel events to notification icons, so a low-level mouse hook watches
-/// for WM_MOUSEWHEEL over our icon and raises <see cref="Wheel"/>; all other mouse messages are
-/// passed straight through with no work.
+/// for WM_MOUSEWHEEL over our icon and raises <see cref="Wheel"/>. Explorer also forwards a middle
+/// click to the tray window only after the button is released; the same hook catches the middle
+/// press itself so <see cref="MiddleClick"/> runs on button-down with no hold / dispatch delay.
 /// </summary>
 public sealed class TrayIconHost : IDisposable
 {
@@ -79,7 +81,13 @@ public sealed class TrayIconHost : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly NativeMethods.HookProc _hookProc;
     private IntPtr _hook;
+    // Number of Explorer middle-button reports still expected for a press acted on by the mouse
+    // hook (Explorer sends both WM_MBUTTONDOWN and WM_MBUTTONUP, after the button is released).
+    private int _middleHookReports;
     private long _lastMiddleTick = long.MinValue / 2;
+    private DispatcherTimer? _middleHookReset;
+    private uint _pendingModify;          // coalesced NIM_MODIFY flags for this UI turn
+    private DispatcherTimer? _modifyTimer;
     private DispatcherTimer? _addRetry;
     private Drawing.Icon _icon;
     private string _tip;
@@ -117,11 +125,7 @@ public sealed class TrayIconHost : IDisposable
     {
         if (_disposed || icon == null || ReferenceEquals(icon, _icon)) return;
         _icon = icon;
-        // One NIM_MODIFY per change: the shell repaints the tray icon as soon as it is processed.
-        // (A second immediate call was meant to guard against throttling, but Explorer treats the
-        // pair as a redundant update and can hold the swap back to its next refresh tick — that
-        // was the visible delay between a middle-click mute and the crossed speaker appearing.)
-        Modify(NIF_ICON);
+        QueueModify(NIF_ICON);
     }
 
     /// <summary>Sets the hover tooltip; an empty string clears it (no tooltip at all).</summary>
@@ -130,7 +134,35 @@ public sealed class TrayIconHost : IDisposable
         tip ??= string.Empty;
         if (_disposed || tip == _tip) return;
         _tip = tip;
-        Modify(NIF_TIP | NIF_SHOWTIP);
+        QueueModify(NIF_TIP | NIF_SHOWTIP);
+    }
+
+    /// <summary>
+    /// Sends at most one NIM_MODIFY per UI turn, merging icon + tooltip updates. Explorer throttles
+    /// back-to-back NIM_MODIFY calls for the same icon; a middle-click mute used to fire three of
+    /// them (icon, tooltip, then tooltip cleared by the OSD) within ~50 ms and the crossed speaker
+    /// could be held back until Explorer's next refresh tick. One merged call paints immediately.
+    /// </summary>
+    private void QueueModify(uint flags)
+    {
+        _pendingModify |= flags;
+        if (_modifyTimer == null)
+        {
+            _modifyTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(1)
+            };
+            _modifyTimer.Tick += (_, _) => FlushModify();
+        }
+        if (!_modifyTimer.IsEnabled) _modifyTimer.Start();
+    }
+
+    private void FlushModify()
+    {
+        _modifyTimer?.Stop();
+        uint flags = _pendingModify;
+        _pendingModify = 0;
+        if (flags != 0 && !_disposed) Modify(flags);
     }
 
     private void Add()
@@ -223,13 +255,21 @@ public sealed class TrayIconHost : IDisposable
                     break;
                 case WM_MBUTTONDOWN:
                 case WM_MBUTTONUP:
-                    // Trigger on press (not release) to shave the button-hold time off the icon swap;
-                    // de-duplicate so shells that forward both messages only act once.
+                    // Explorer forwards middle-button events only after the button is released
+                    // (one report for the press and one for the release). The mouse hook already
+                    // acted on the press itself — consume those late reports so a single click
+                    // never toggles twice. Programmatic input the hook never saw still works.
+                    if (Interlocked.Decrement(ref _middleHookReports) >= 0)
+                    {
+                        handled = true;
+                        break;
+                    }
+                    Interlocked.Exchange(ref _middleHookReports, 0);
                     long now = Environment.TickCount64;
                     if (now - _lastMiddleTick > 250)
                     {
                         _lastMiddleTick = now;
-                        MiddleClick?.Invoke();
+                        try { MiddleClick?.Invoke(); } catch { }
                     }
                     handled = true;
                     break;
@@ -296,6 +336,44 @@ public sealed class TrayIconHost : IDisposable
                 }
             }
             catch { }
+        }
+        if (nCode >= 0 && !_disposed && wParam == (IntPtr)WM_MBUTTONDOWN)
+        {
+            // A middle press on the tray icon. Run the action right here in the hook callback:
+            // the button is still down and the taskbar has not processed anything yet, so the
+            // mute write (and the tray glyph swap) start immediately — no hold time and no wait
+            // for Explorer's post-release callback. The real press is passed through untouched;
+            // Explorer's report of it arrives later and is ignored via _middleHookReports.
+            try
+            {
+                var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                if (IsOverIcon(info.pt))
+                {
+                    Interlocked.Exchange(ref _middleHookReports, 2);
+                    _lastMiddleTick = Environment.TickCount64;
+                    // Safety net: if Explorer forwards fewer than two reports (e.g. the middle
+                    // button was re-mapped while held), clear the count after 2 s so the next
+                    // programmatic middle press is not lost.
+                    if (_middleHookReset == null)
+                    {
+                        _middleHookReset = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher)
+                        {
+                            Interval = TimeSpan.FromMilliseconds(2000)
+                        };
+                        _middleHookReset.Tick += (_, _) =>
+                        {
+                            _middleHookReset?.Stop();
+                            Interlocked.Exchange(ref _middleHookReports, 0);
+                        };
+                    }
+                    _middleHookReset.Stop();
+                    _middleHookReset.Start();
+
+                    var handler = MiddleClick;
+                    if (handler != null) handler();
+                }
+            }
+            catch { Interlocked.Exchange(ref _middleHookReports, 0); }
         }
         if (nCode >= 0 && !_disposed && wParam == (IntPtr)WM_MOUSEWHEEL)
         {
@@ -411,6 +489,9 @@ public sealed class TrayIconHost : IDisposable
         try
         {
             _addRetry?.Stop();
+            _middleHookReset?.Stop();
+            _modifyTimer?.Stop();
+            _pendingModify = 0;
             if (_hook != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_hook);
             _hook = IntPtr.Zero;
         }
