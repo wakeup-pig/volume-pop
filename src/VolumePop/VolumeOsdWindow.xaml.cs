@@ -185,6 +185,27 @@ public partial class VolumeOsdWindow : Window
     /// <summary>Dismisses with the same downward slide + fade as the normal timeout.</summary>
     public void CloseNow() => BeginHide();
 
+    /// <summary>
+    /// Drops the readout on the spot with no slide or fade. Used when the main flyout takes over:
+    /// animating the OSD downward underneath the rising card left a visible ghost.
+    /// </summary>
+    public void HideInstantly()
+    {
+        _hideTimer.Stop();
+        bool wasVisible = IsVisible;
+        ++_gen; // invalidates any in-flight fade.Completed callback
+        _hiding = false;
+        BeginAnimation(OpacityProperty, null);
+        Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+        Opacity = 0;
+        Slide.Y = 0;
+        if (wasVisible)
+        {
+            Hide();
+            VisibleChanged?.Invoke();
+        }
+    }
+
     /* ================= Win32 ================= */
 
     private const int GwlExStyle = -20;

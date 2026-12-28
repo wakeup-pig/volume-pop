@@ -450,8 +450,8 @@ public partial class MainWindow : Window
         _trimTimer?.Stop();
         _overflowOpenTimer?.Stop();
         _openRefreshTimer.Stop();
-        _osd?.CloseNow(); // big panel outranks the medium OSD
-        if (!showSettings) HideDeviceToast(); // main page visible: no device-switch toast
+        _osd?.HideInstantly(); // big panel outranks the medium OSD: cut it at once, no downward ghost
+        if (!showSettings) HideDeviceToast(instant: true); // main page visible: no device-switch toast
         _sizeGen++;
         ThemeManager.Apply();
         // Lay out from the cached state so the card starts moving on this very frame. The live
@@ -957,12 +957,13 @@ public partial class MainWindow : Window
         else if (!string.IsNullOrWhiteSpace(inName)) DeviceToast.ShowDevice(inName, isInput: true, avoidPanel: IsVisible);
     }
 
-    /// <summary>Immediately dismisses the device-switch toast and cancels any queued one.</summary>
-    private void HideDeviceToast()
+    /// <summary>Dismisses the device-switch toast and cancels any queued one.</summary>
+    private void HideDeviceToast(bool instant = false)
     {
         _pendingOutChange = _pendingInChange = false;
         _deviceToastTimer?.Stop();
-        _deviceToast?.HideNow();
+        if (instant) _deviceToast?.HideInstantly();
+        else _deviceToast?.HideNow();
     }
 
     private void HidePanel()

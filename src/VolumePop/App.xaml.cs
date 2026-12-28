@@ -410,10 +410,11 @@ public partial class App : Application
             // mute shows the crossed speaker on the very same frame.
             bool sameIcon = _hasTrayVolume && muted == _trayMuted && level == _trayLevel;
             _trayPercent = volumePercent;
+            System.Drawing.Icon? icon = null;
             if (!sameIcon)
             {
                 bool lightTaskbar = ThemeManager.SystemUsesLightTaskbar();
-                var icon = IconHelper.TrayIcon(lightTaskbar, muted, volumePercent);
+                icon = IconHelper.TrayIcon(lightTaskbar, muted, volumePercent);
                 if (icon != null)
                 {
                     _hasTrayVolume = true;
@@ -421,16 +422,15 @@ public partial class App : Application
                     _trayPercent = volumePercent;
                     _trayLightTaskbar = lightTaskbar;
                     _trayLevel = level;
-                    _tray?.SetIcon(icon);
                 }
             }
             // Native Win11 tray tooltip wording: "扬声器 (K02BS): 64%".
             string tip = muted ? $"扬声器 ({OutputTipName()}): 静音" : $"扬声器 ({OutputTipName()}): {pct}%";
-            if (tip != _trayTip)
-            {
-                _trayTip = tip;
-                ApplyTrayTip();
-            }
+            if (tip != _trayTip) _trayTip = tip;
+            // Icon + tooltip go out in one synchronous NIM_MODIFY so the crossed speaker paints on
+            // the same frame as the mute write; the tooltip still yields to the panel / OSD.
+            bool suppressTip = _window is { IsVisible: true } || _window is { OsdVisible: true };
+            _tray?.SetVolumeState(icon, suppressTip ? string.Empty : _trayTip);
         }
         catch { }
     }

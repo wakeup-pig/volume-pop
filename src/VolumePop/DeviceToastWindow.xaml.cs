@@ -86,6 +86,23 @@ public partial class DeviceToastWindow : Window
     /// <summary>Dismisses with the same downward slide + fade as the normal timeout.</summary>
     public void HideNow() => BeginHide();
 
+    /// <summary>
+    /// Drops the pill on the spot with no slide or fade. Used when the main flyout takes over:
+    /// animating the toast downward underneath the rising card left a visible ghost.
+    /// </summary>
+    public void HideInstantly()
+    {
+        _hideTimer.Stop();
+        bool wasVisible = IsVisible;
+        ++_gen; // invalidates any in-flight fade.Completed callback
+        _hiding = false;
+        BeginAnimation(OpacityProperty, null);
+        Slide.BeginAnimation(TranslateTransform.YProperty, null);
+        Opacity = 0;
+        Slide.Y = 0;
+        if (wasVisible) Hide();
+    }
+
     private void BeginHide()
     {
         _hideTimer.Stop();

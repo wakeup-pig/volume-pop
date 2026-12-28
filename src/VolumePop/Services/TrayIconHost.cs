@@ -138,6 +138,32 @@ public sealed class TrayIconHost : IDisposable
     }
 
     /// <summary>
+    /// Applies the volume icon and tooltip in one synchronous NIM_MODIFY. Used on the middle-click
+    /// mute and wheel paths, where waiting even 1 ms for a coalescing timer — or sending several
+    /// separate notifications — lets Explorer queue the crossed-speaker repaint for hundreds of ms.
+    /// </summary>
+    public void SetVolumeState(Drawing.Icon? icon, string? tip)
+    {
+        if (_disposed) return;
+        uint flags = 0;
+        if (icon != null && !ReferenceEquals(icon, _icon))
+        {
+            _icon = icon;
+            flags |= NIF_ICON;
+        }
+        tip ??= string.Empty;
+        if (tip != _tip)
+        {
+            _tip = tip;
+            flags |= NIF_TIP | NIF_SHOWTIP;
+        }
+        if (flags == 0) return;
+        _modifyTimer?.Stop();
+        _pendingModify = 0;
+        Modify(flags);
+    }
+
+    /// <summary>
     /// Sends at most one NIM_MODIFY per UI turn, merging icon + tooltip updates. Explorer throttles
     /// back-to-back NIM_MODIFY calls for the same icon; a middle-click mute used to fire three of
     /// them (icon, tooltip, then tooltip cleared by the OSD) within ~50 ms and the crossed speaker
