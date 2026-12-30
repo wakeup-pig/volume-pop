@@ -107,6 +107,7 @@ public partial class MainWindow : Window
     private int _animGen;
     private int _genAtClose;
     private long _lastTrayClickTick = long.MinValue / 2;
+    private long _lastTrayToggleTick = long.MinValue / 2;
     private long _openUntil;
     private DispatcherTimer _openRefreshTimer = null!;
     private int _openRefreshGen;
@@ -446,6 +447,9 @@ public partial class MainWindow : Window
 
     public void ShowNearTray(bool showSettings = false)
     {
+        // Marks the tray press as handled, so a genuine outside click right after the panel
+        // opens is never mistaken for a stray report from that same press.
+        _lastTrayToggleTick = Environment.TickCount64;
         _deactivateTimer?.Stop();
         _trimTimer?.Stop();
         _overflowOpenTimer?.Stop();
@@ -530,8 +534,11 @@ public partial class MainWindow : Window
         slide.Completed += (_, _) =>
         {
             if (gen != _animGen) return;
-            CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+            // Set the base value BEFORE detaching the animation: detaching first momentarily
+            // restores the pre-animation base (SlideDistance), firing CardSlide.Changed ->
+            // SyncBackdrop and parking the acrylic surface off-screen for one frame (flash).
             CardSlide.Y = 0;
+            CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         };
         CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
 
@@ -544,8 +551,10 @@ public partial class MainWindow : Window
         fade.Completed += (_, _) =>
         {
             if (gen != _animGen) return;
-            BeginAnimation(OpacityProperty, null);
+            // Same base-value ordering: Opacity's base is 0 before the entrance, so detaching
+            // first would blank the whole card for a frame.
             Opacity = 1;
+            BeginAnimation(OpacityProperty, null);
         };
         BeginAnimation(OpacityProperty, fade);
 
@@ -647,6 +656,7 @@ public partial class MainWindow : Window
         long now = Environment.TickCount64;
         long sinceDown = now - _lastTrayClickTick;
         _lastTrayClickTick = now;
+        _lastTrayToggleTick = now;
         if (_isOpen)
         {
             HidePanel();
@@ -664,6 +674,7 @@ public partial class MainWindow : Window
             _overflowOpenTimer.Tick += (_, _) =>
             {
                 _overflowOpenTimer?.Stop();
+                _lastTrayToggleTick = Environment.TickCount64;
                 if (!_isOpen) ShowNearTray();
             };
         }
@@ -756,12 +767,14 @@ public partial class MainWindow : Window
     {
         if (!IsVisible || _closing) return;
         // A fresh tray-icon press precedes Explorer's NIN_SELECT callback by a few tens of
-        // milliseconds: the toggle logic owns that press, so an outside report arriving right
-        // after it (e.g. the press was mis-classified because the icon sits in the overflow
-        // flyout) must not also dismiss the card — that raced with the toggle and made the
-        // panel flicker or bounce back open.
+        // milliseconds: ignore ONLY a stray outside report belonging to that same, not-yet-
+        // handled press (e.g. the press was mis-classified because the icon sits in the
+        // overflow flyout). Once ToggleFromTray/ShowNearTray has run, a click on the blank
+        // area is genuine — even 10 ms later — and must dismiss with zero delay. A blanket
+        // 600 ms suppression used to swallow legitimate early outside clicks.
         long sinceTrayDown = Environment.TickCount64 - _lastTrayClickTick;
-        if (_lastTrayClickTick != 0 && sinceTrayDown >= 0 && sinceTrayDown < 600) return;
+        if (_lastTrayClickTick != 0 && sinceTrayDown >= 0 && sinceTrayDown < 150
+            && _lastTrayToggleTick < _lastTrayClickTick) return;
         try
         {
             var (sx, sy) = DpiScale();
@@ -769,7 +782,7 @@ public partial class MainWindow : Window
             if (IsPointInCard(p)) return;
         }
         catch { }
-        HidePanel();
+        HidePanel(instant: true);
     }
 
     /// <summary>
@@ -966,7 +979,7 @@ public partial class MainWindow : Window
         else _deviceToast?.HideNow();
     }
 
-    private void HidePanel()
+    private void HidePanel(bool instant = false)
     {
         _deactivateTimer?.Stop();
         if (!_isOpen && !_closing)
@@ -990,21 +1003,32 @@ public partial class MainWindow : Window
         if (!IsVisible || _closing)
             return;
 
+        // Clicking the blank area outside the card dismisses on the spot: no slide-down or
+        // fade tail, no waiting for an animation timer to finish hiding the window.
+        if (instant)
+        {
+            _genAtClose = ++_animGen;
+            FinishHide();
+            return;
+        }
+
         _closing = true;
         int gen = ++_animGen;
 
         // Finish any running height animation at its current value so the slide-down is smooth.
         double stageNow = Stage.ActualHeight > 0 ? Stage.ActualHeight : Stage.Height;
-        Stage.BeginAnimation(HeightProperty, null);
         Stage.Height = stageNow;
+        Stage.BeginAnimation(HeightProperty, null);
         _genAtClose = gen;
 
         // Slide the whole card down behind the taskbar's top edge while it dissolves, so the
         // dismissal reads as one soft motion instead of a long hard slide. If the card was only
         // partly up (clicked again mid-entrance) only the remaining distance is left to cover, so
         // the dismissal finishes sooner and never lingers as a sliver.
-        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        // Capture the live animated value BEFORE detaching: detaching first snaps Y back to its
+        // base (0), so a close triggered mid-entrance would jump to fully open before sliding down.
         double from = CardSlide.Y;
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         double to = SlideDistance();
         double remain = Math.Clamp((to - from) / Math.Max(1.0, to), 0.05, 1.0);
         double closeMs = Math.Clamp(110 + 100 * remain, 110, CloseDuration.TotalMilliseconds);
@@ -1040,10 +1064,10 @@ public partial class MainWindow : Window
         _closing = false;
         _animGen++;
         _openRefreshTimer.Stop();
-        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         CardSlide.Y = 0;
-        BeginAnimation(OpacityProperty, null);
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
         Opacity = 1;
+        BeginAnimation(OpacityProperty, null);
         StopPeakLoop();
         _backdrop?.Hide();
         Hide();
@@ -1378,13 +1402,13 @@ public partial class MainWindow : Window
         if (Environment.TickCount64 < _openUntil)
         {
             _sizeGen++;
-            Stage.BeginAnimation(HeightProperty, null);
             Stage.Height = to;
+            Stage.BeginAnimation(HeightProperty, null);
             return;
         }
         int gen = ++_sizeGen;
-        Stage.BeginAnimation(HeightProperty, null);
         Stage.Height = from;
+        Stage.BeginAnimation(HeightProperty, null);
         var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(230))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -1392,8 +1416,8 @@ public partial class MainWindow : Window
         anim.Completed += (_, _) =>
         {
             if (gen != _sizeGen) return;
-            Stage.BeginAnimation(HeightProperty, null);
             Stage.Height = to;
+            Stage.BeginAnimation(HeightProperty, null);
         };
         Stage.BeginAnimation(HeightProperty, anim);
     }
@@ -2289,14 +2313,14 @@ public partial class MainWindow : Window
         if (!settings) _mainHeight = target;
         Stage.Height = target;
 
-        MainPanel.BeginAnimation(OpacityProperty, null);
-        MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
-        SettingsPanel.BeginAnimation(OpacityProperty, null);
-        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
         MainPanel.Opacity = 1;
         MainSlide.X = 0;
         SettingsPanel.Opacity = settings ? 1 : 0;
         SettingsSlide.X = 0;
+        MainPanel.BeginAnimation(OpacityProperty, null);
+        MainSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        SettingsPanel.BeginAnimation(OpacityProperty, null);
+        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
         MainPanel.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         SettingsPanel.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         MainPanel.IsHitTestVisible = true;
@@ -2402,8 +2426,8 @@ public partial class MainWindow : Window
         incomingSlide.BeginAnimation(TranslateTransform.XProperty,
             new DoubleAnimation(inX, 0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
 
-        Stage.BeginAnimation(HeightProperty, null);
         Stage.Height = from;
+        Stage.BeginAnimation(HeightProperty, null);
         bool finished = false;
         var heightAnim = new DoubleAnimation(from, targetHeight, TimeSpan.FromMilliseconds(220))
         {
@@ -2413,21 +2437,21 @@ public partial class MainWindow : Window
         {
             if (finished || gen != _pageGen) return;
             finished = true;
-            Stage.BeginAnimation(HeightProperty, null);
             Stage.Height = targetHeight;
+            Stage.BeginAnimation(HeightProperty, null);
 
-            incoming.BeginAnimation(OpacityProperty, null);
-            incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
             incoming.Opacity = 1;
             incomingSlide.X = 0;
+            incoming.BeginAnimation(OpacityProperty, null);
+            incomingSlide.BeginAnimation(TranslateTransform.XProperty, null);
             incoming.Visibility = Visibility.Visible;
             incoming.IsHitTestVisible = true;
             Panel.SetZIndex(incoming, 1);
 
-            outgoing.BeginAnimation(OpacityProperty, null);
-            outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
             outgoing.Opacity = 1;
             outgoingSlide.X = 0;
+            outgoing.BeginAnimation(OpacityProperty, null);
+            outgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
             outgoing.Visibility = Visibility.Collapsed;
             outgoing.IsHitTestVisible = true;
             Panel.SetZIndex(outgoing, 0);
