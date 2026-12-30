@@ -782,7 +782,9 @@ public partial class MainWindow : Window
             if (IsPointInCard(p)) return;
         }
         catch { }
-        HidePanel(instant: true);
+        // Start the normal slide-down + fade immediately (no 600 ms suppression, no pre-delay),
+        // but keep the collapse animation the user expects.
+        HidePanel();
     }
 
     /// <summary>
