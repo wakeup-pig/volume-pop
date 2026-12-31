@@ -7,14 +7,15 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 
 ## Features
 
-- **Windows 11 style tray flyout** — slides up beside the taskbar, real-time DWM acrylic, follows the light / dark theme automatically.
-- **Speaker & microphone rows** — press anywhere on a slider (track or thumb), hold and slide to adjust continuously; wheel step and mute buttons; percentages never flash to 0.
-- **Per-app volume rows** — every audio session on the current output, named like Task Manager; click the icon to mute, hover + wheel to adjust, and a live activity meter glows on the slider while the app plays sound.
-- **Device bar** — switch the default speaker / microphone from an animated dropdown menu; app volumes are remembered per output device.
-- **Tray icon & interactions** — the icon mirrors volume / mute like the native speaker; left click toggles the panel, middle click runs the configured action (mute by default), wheel changes volume with a compact OSD, right click opens the menu (Settings / Windows Sound settings / Exit).
-- **Notifications** — wheel volume OSD and device-switch toast, both optional in settings.
-- **Settings page** — auto start, hide the "System sounds" / "Wallpaper" rows, wheel step, middle-click action, notification toggles, five global hotkeys.
-- **Misc** — creates desktop / Start-menu shortcuts on first launch (never rewritten by later versions), single instance, settings in `%AppData%\VolumePop\settings.json`, configurable hidden apps.
+- **Windows 11 style flyout** — a fixed 408×480 panel rises from just above the taskbar (12 px gap) with a slide + fade animation, real-time DWM acrylic blur, native rounded corners, soft shadow and a 1 px hairline border. Follows the light / dark theme and system accent color; theme switches never close the panel.
+- **Speaker & microphone rows** — press anywhere on a slider's track (not just the thumb), hold and slide to adjust continuously; hover + wheel steps by 1–5 % (configurable); per-row mute button; values stay in sync with the system and never flash to 0; muted rows gray out slider and number.
+- **Per-app volume mixer** — lists every app playing audio on the current output, named like Task Manager and sorted A–Z (Chinese by pinyin). Click an app's icon to mute it (icon dims with a badge), hover + wheel to adjust, and a continuous activity meter glows across the slider while the app is actually playing sound. Exited apps fade out within about a second and the panel height glides to fit.
+- **Device bar** — bottom chips show speaker / microphone with short device names (e.g. K02BS, EDIFIER M30). Clicking a chip opens an animated dropdown above it listing all devices of that side, with a green dot on the active one and marquee scrolling for long names; app volume levels are remembered per output device.
+- **Tray icon** — a native-style speaker glyph that mirrors volume and mute from any source (media keys, system slider, other mixers): arcs follow the volume level (0 % none; 1–33 / 34–66 / 67–100 % = one / two / three arcs), inactive arcs stay gray, tint adapts to light / dark taskbars, tooltip shows `Speaker (device): xx%`.
+- **Tray interactions** — left click toggles the panel; middle click runs the configured action (mute / unmute by default) with zero delay applied the moment you press; wheel adjusts volume with a compact OSD centered above the icon (auto-hides in ~2 s, never replays its animation while you keep rolling); right click opens a rounded Win11 menu (Settings / Windows Sound settings / Exit).
+- **Notifications** — the wheel volume OSD and the device-switch toast (a small pill at the bottom-right that dodges the open panel) are both optional in settings; while the main panel is visible they get out of the way automatically.
+- **Settings page** — same width as the volume panel with four tabs (General / Tray / Notifications / Hotkeys): auto start on boot, hide the "System sounds" / "Wallpaper" rows, wheel step size, middle-click action, notification toggles, five global hotkeys (press to capture, conflict-aware, right-click to reset), and a "Restore defaults" button with an in-panel confirmation card.
+- **Lightweight & tidy** — tray icon up in ~0.4 s, ~0 % idle CPU, ~30 MB working set while hidden; single instance; desktop / Start-menu shortcuts are created once on first launch and never rewritten by later versions; empty audio sessions (e.g. Logitech G HUB's lighting service) are auto-hidden and configurable.
 
 ## Recent updates
 
@@ -52,14 +53,15 @@ MIT
 
 ### 功能
 
-- **Win11 风格托盘弹窗**：从任务栏旁滑出，实时 DWM 亚克力毛玻璃，自动跟随系统深浅色主题。
-- **扬声器 / 麦克风行**：滑块按在轨道任意位置（不只是圆点）按住即可左右滑动连续调节；支持滚轮步进与静音按钮；百分比不会闪 0。
-- **应用音量行**：列出当前输出设备上的所有应用音量（任务管理器式命名）；点图标静音、悬停滚轮调节；应用发声时滑块上有实时活动光带。
-- **设备栏**：通过带动效的下拉菜单切换默认扬声器 / 麦克风；各应用音量按输出设备分别记忆。
-- **托盘图标与交互**：图标与原生扬声器一致地反映音量 / 静音；左键开合面板、中键执行设置的动作（默认为静音）、滚轮调节并显示音量 OSD、右键菜单（设置 / 声音设置 / 退出）。
-- **通知**：滚轮音量 OSD 与设备切换 Toast，均可在设置中关闭。
-- **设置页**：开机自启、隐藏“系统声音” / “Wallpaper”行、滚轮步进、中键动作、通知开关、五个全局快捷键。
-- **其它**：首次启动创建桌面 / 开始菜单快捷方式（后续版本不会改写）；单实例；配置存于 `%AppData%\VolumePop\settings.json`；可配置隐藏应用。
+- **Win11 风格弹窗**：固定 408×480 面板从任务栏上方 12 px 处滑入升起（滑动 + 淡入动效），DWM 实时亚克力毛玻璃、原生圆角、柔和投影与 1 px 细描边；自动跟随系统深浅色主题与主题色，切换主题时弹窗绝不收起。
+- **扬声器 / 麦克风行**：滑块按在轨道任意位置（不只是圆点）按住即可左右滑动连续调节；悬停滚轮按步长（1–5%，可设置）调节；每行带静音按钮；数值与系统实时同步、绝不闪 0；静音时滑块与数字置灰。
+- **应用音量行**：列出当前输出设备上所有正在发声的应用，按任务管理器方式命名、A–Z 排序（中文按拼音）。点应用图标静音（图标淡化 + 静音角标）、悬停滚轮调节；应用真正发声时滑块上有连续律动光带；应用退出约 1 秒内淡出、面板高度平滑收合。
+- **设备栏**：底部 chip 显示扬声器 / 麦克风的短设备名（如 K02BS、EDIFIER M30）。点击 chip 在其上方弹出带动效的设备菜单，列出该侧全部设备：当前设备带绿点、超长名字跑马灯滚动；各应用音量按输出设备分别记忆。
+- **托盘图标**：原生风格喇叭字形，实时反映任意来源的音量 / 静音（媒体键、系统滑块、其它混音器）：按音量档显示弧线（0% 无弧、1–33 / 34–66 / 67–100% 一 / 二 / 三弧），未激活弧线保持灰色；颜色随浅 / 深任务栏自适应；悬停提示「扬声器 (设备名): xx%」。
+- **托盘交互**：左键开合面板；中键执行设置的动作（默认静音 / 取消静音），按下瞬间即生效、零延迟；滚轮调节音量并在图标正上方弹出紧凑 OSD（约 2 秒自动隐藏、连续滚动不重播动画）；右键打开 Win11 圆角菜单（设置 / 声音设置 / 退出）。
+- **通知**：滚轮音量 OSD 与设备切换提示（右下角小胶囊，会避让打开的面板）均可在设置中开关；主面板可见时它们自动让位。
+- **设置页**：与音量页等宽、四标签导航（通用 / 托盘 / 通知 / 快捷键）：开机自启、隐藏「系统声音」/「Wallpaper」行、滚轮步进、中键动作、通知开关、五个全局快捷键（点击捕获、冲突自动清理、右键重置）、恢复默认（面板内确认卡）。
+- **轻量与干净**：托盘图标约 0.4 秒出现、空闲 CPU 约 0%、隐藏后工作集约 30 MB；单实例；首次启动创建桌面 / 开始菜单快捷方式且后续版本永不改写；空音频会话（如罗技 G HUB 灯效服务）自动隐藏、可在配置中增删。
 
 ### 最近更新
 
