@@ -28,7 +28,7 @@ public partial class MainWindow : Window
 
     private readonly SettingsService _settings;
     private readonly AudioService _audio;
-    private readonly Action<MMDevice?, bool?, double?>? _outputSync;
+    private readonly Action<MMDevice?, bool?, double?, bool>? _outputSync;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _peakTimer;
     private readonly PeakPoller _peakPoller = new();
@@ -189,7 +189,7 @@ public partial class MainWindow : Window
         public int QuietTicks { get; set; }
     }
 
-    public MainWindow(SettingsService settings, AudioService audio, Action<MMDevice?, bool?, double?>? outputSync = null)
+    public MainWindow(SettingsService settings, AudioService audio, Action<MMDevice?, bool?, double?, bool>? outputSync = null)
     {
         _settings = settings;
         _audio = audio;
@@ -350,8 +350,11 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Native-like slider dragging: pressing anywhere on the track moves the thumb to the pointer and
-    /// keeps following it smoothly until release (WPF's built-in track click only jumps once and then
-    /// ignores the drag, which made the volume change in steps).
+    /// keeps following it smoothly until release. Handlers are registered with handledEventsToo and
+    /// the style sets IsMoveToPointEnabled=False: WPF's built-in move-to-point handled the preview
+    /// press (e.Handled=true) whenever a press landed on the track instead of the thumb, so this
+    /// handler never ran and "press, hold, then drag" on the track only jumped once and ignored the
+    /// drag. Every press — thumb or track — is now owned by this drag logic.
     /// </summary>
     private static void WireSliderDrag(Slider slider, Action<bool> setDragging)
     {
@@ -371,7 +374,7 @@ public partial class MainWindow : Window
             if (releaseCapture && slider.IsMouseCaptured) slider.ReleaseMouseCapture();
         }
 
-        slider.PreviewMouseLeftButtonDown += (_, e) =>
+        slider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((_, e) =>
         {
             if (!slider.IsEnabled) return;
             double px = e.GetPosition(slider).X;
@@ -383,8 +386,8 @@ public partial class MainWindow : Window
             slider.CaptureMouse();
             slider.Value = Math.Round(ValueAt(px - grabOffset));
             e.Handled = true;
-        };
-        slider.PreviewMouseMove += (_, e) =>
+        }), true);
+        slider.AddHandler(UIElement.PreviewMouseMoveEvent, new MouseEventHandler((_, e) =>
         {
             if (!dragging) return;
             if (e.LeftButton != MouseButtonState.Pressed)
@@ -394,13 +397,13 @@ public partial class MainWindow : Window
             }
             slider.Value = Math.Round(ValueAt(e.GetPosition(slider).X - grabOffset));
             e.Handled = true;
-        };
-        slider.PreviewMouseLeftButtonUp += (_, e) =>
+        }), true);
+        slider.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler((_, e) =>
         {
             if (!dragging) return;
             End(true);
             e.Handled = true;
-        };
+        }), true);
         slider.LostMouseCapture += (_, _) => End(false);
         slider.IsEnabledChanged += (_, _) => End(true);
     }
@@ -825,12 +828,14 @@ public partial class MainWindow : Window
         if (IsVisible && !_closing) Refresh(force: true);
     }
 
+    /// <summary>True when ShowOsd will actually show the OSD (panel hidden and the switch is on).</summary>
+    private bool OsdWillShow => !IsVisible && _settings.Current.ShowVolumeOsd;
+
     /// <summary>Shows the volume readout unless the "音量调节提示" switch is off.</summary>
     private void ShowOsd(double volume, bool muted)
     {
         // While the big panel is open the OSD stays hidden (the panel itself shows the value).
-        if (IsVisible) return;
-        if (!_settings.Current.ShowVolumeOsd) return;
+        if (!OsdWillShow) return;
         Osd.ShowVolume(volume, muted, TrayCenterX?.Invoke());
     }
 
@@ -846,11 +851,21 @@ public partial class MainWindow : Window
         // Mirror the new state onto the tray glyph immediately, in the same call as the mute
         // write (no waiting for the endpoint notification). SetTrayVolume de-duplicates, so the
         // notification that follows with the same state does not send a second icon update.
-        _outputSync?.Invoke(dev, muted, v);
-        // OnDefaultOutputVolumeChanged (from the notification) keeps an open flyout in sync;
-        // Refresh() only when it is hidden so the cached row values stay current for the next open.
-        if (IsVisible) Refresh();
-        ShowOsd(v, muted);
+        // The OSD is about to appear: its tooltip suppression travels with this same single
+        // NIM_MODIFY, so the OSD becoming visible does not queue a second notification.
+        _outputSync?.Invoke(dev, muted, v, OsdWillShow);
+        // This method runs inside the low-level mouse hook callback, which holds up all mouse input
+        // until it returns. The mute write and the tray icon notification are already out, so hand
+        // the rest to the next dispatcher turn: the hook returns immediately and Explorer gets the
+        // click (and our icon update) without waiting for the OSD window / panel refresh.
+        bool panelOpen = IsVisible;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            // OnDefaultOutputVolumeChanged (from the notification) keeps an open flyout in sync;
+            // Refresh() only when it was open so the cached row values stay current for the next open.
+            if (panelOpen && IsVisible) Refresh();
+            ShowOsd(v, muted);
+        }));
     }
 
     public void ToggleMicMuteFromTray()
@@ -896,7 +911,7 @@ public partial class MainWindow : Window
         // Update the tray icon immediately; the endpoint notification also fires and shows the toast.
         var vol = _audio.TryGetVolume(next);
         var mute = _audio.TryGetMute(next);
-        if (vol.HasValue && mute.HasValue) _outputSync?.Invoke(next, mute, vol);
+        if (vol.HasValue && mute.HasValue) _outputSync?.Invoke(next, mute, vol, false);
     }
 
     /// <summary>Makes the next active recording device the default microphone (cycling through the list).</summary>
@@ -930,7 +945,7 @@ public partial class MainWindow : Window
             _audio.SetMute(dev, false);
             muted = false;
         }
-        _outputSync?.Invoke(dev, muted, target);
+        _outputSync?.Invoke(dev, muted, target, OsdWillShow);
         if (IsVisible) OnDefaultOutputVolumeChanged(muted, target);
         ShowOsd(target, muted);
     }
@@ -1173,7 +1188,7 @@ public partial class MainWindow : Window
                 }
                 bool? spkMute = _audio.TryGetMute(outDev);
                 SetDeviceMute(SpkGlyph, SpkMuteBtn, SpkSlider, SpkPct, ref _lastSpkMuted, spkMute, "\uE767", "\uE74F");
-                _outputSync?.Invoke(outDev, spkMute, spkVol);
+                _outputSync?.Invoke(outDev, spkMute, spkVol, false);
             }
             else
             {

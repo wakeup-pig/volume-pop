@@ -100,7 +100,10 @@
 
     <Style x:Key="FlyoutSliderStyle" TargetType="{x:Type Slider}">
       <Setter Property="Height" Value="26"/>
-      <Setter Property="IsMoveToPointEnabled" Value="True"/>
+      <!-- Move-to-point + continuous drag live in MainWindow.WireSliderDrag. Slider's built-in
+           move-to-point marks the press handled before the drag handler runs, so a track press
+           could jump once and then ignore the drag. -->
+      <Setter Property="IsMoveToPointEnabled" Value="False"/>
       <Setter Property="IsSnapToTickEnabled" Value="False"/>
       <Setter Property="SmallChange" Value="1"/>
       <Setter Property="LargeChange" Value="10"/>

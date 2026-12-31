@@ -306,7 +306,10 @@ public partial class App : Application
 
     /* ================= tray icon follows the default output volume ================= */
 
-    private void OnOutputVolumeRead(MMDevice? device, bool? muted, double? volume)
+    /// <param name="osdComing">True when the caller is about to show the volume OSD right after this
+    /// call, so the tooltip is suppressed in the same NIM_MODIFY instead of being cleared by a
+    /// second notification when the OSD becomes visible.</param>
+    private void OnOutputVolumeRead(MMDevice? device, bool? muted, double? volume, bool osdComing = false)
     {
         HookDefaultOutput(device);
         if (muted.HasValue && volume.HasValue)
@@ -316,7 +319,7 @@ public partial class App : Application
             // 300 ms shield here swallowed real notifications, e.g. a quick un-mute). A middle-click
             // mute no longer reads back at all: it relies on its own OnVolumeNotification, which
             // arrives in order right after the write.
-            SetTrayVolume(muted.Value, volume.Value);
+            SetTrayVolume(muted.Value, volume.Value, osdComing);
         }
     }
 
@@ -399,7 +402,7 @@ public partial class App : Application
 
     /// <summary>Mirrors the native speaker:</summary>
     /// <remarks>muted = speaker with x, 0 % = speaker, 1–33 % = one arc, 34–66 % = two, 67–100 % = three.</remarks>
-    private void SetTrayVolume(bool muted, double volumePercent)
+    private void SetTrayVolume(bool muted, double volumePercent, bool osdComing = false)
     {
         try
         {
@@ -429,7 +432,11 @@ public partial class App : Application
             if (tip != _trayTip) _trayTip = tip;
             // Icon + tooltip go out in one synchronous NIM_MODIFY so the crossed speaker paints on
             // the same frame as the mute write; the tooltip still yields to the panel / OSD.
-            bool suppressTip = _window is { IsVisible: true } || _window is { OsdVisible: true };
+            // When the OSD is already visible — or the caller is just about to show it — the empty
+            // tip rides along in this same notification, so no follow-up NIM_MODIFY is queued when
+            // the OSD window becomes visible (a second update right after the icon one makes
+            // Explorer coalesce the repaint and delayed the crossed speaker).
+            bool suppressTip = osdComing || _window is { IsVisible: true } || _window is { OsdVisible: true };
             _tray?.SetVolumeState(icon, suppressTip ? string.Empty : _trayTip);
         }
         catch { }
