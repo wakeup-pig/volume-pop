@@ -7,53 +7,62 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 
 ## Features
 
-- **Tray flyout** above the taskbar (right side). It slides up from the taskbar's top edge while fading in and slides back down when closing, with a fast lift-off / soft landing easing like the native flyouts; the bottom device menus also open upward. Light / dark palette follows the Windows theme automatically.
-- **Tray icon** behaves like the native speaker: speaker with a cross when muted, plain speaker at 0 %, then 1 / 2 / 3 highlighted arcs for low (1–33 %), medium (34–66 %) and loud (67–100 %) volume; arcs that are not active stay visible in dim grey instead of disappearing. Its colour follows the Windows light / dark theme (dark glyph on a light taskbar, white glyph on a dark taskbar). The icon and the open panel follow volume changes from any source (keys, system slider, other apps) in real time.
-- **Per-app volume rows**: every audio session on the current output device is listed (no inner scrollbar, the panel grows to fit). Rows use a fixed order — Latin / digit names first A–Z, then Chinese names by pinyin — and disappear within a second when the app exits.
-  - Click an app icon → mute / unmute that app; the icon gets a mute badge, dims, and its slider / percentage grey out.
-  - Drag the slider or **hover + mouse wheel** → adjust that row by the configured wheel step (1–5 %, default 3 %).
-  - **Live activity meter**: while an app is producing sound, a soft tinted band with a gentle halo glows along its volume slider and rises with the audio level, easing back the moment it goes quiet — no white head dot, and clearly visible in both light and dark mode. Peaks are sampled on a background thread across every audio session of the app (so apps like Edge that spread audio over helper processes animate correctly), which keeps slider dragging smooth and lets the meter fade out immediately when playback pauses. When a newly started app joins the list (WeChat, NetEase Cloud Music, ...) its row is already there the moment the panel opens: the card rises directly at its final height with the new row inside instead of flashing the previous layout and then popping the row in.
-  - Sessions are grouped by executable and named like Task Manager / the Windows mixer (e.g. WeGame, Microsoft Edge, 网易云音乐); idle background helpers without a window are left out.
-- **Speaker volume row** and **microphone volume row** with mute buttons and wheel support; press anywhere on a volume slider — the track or the thumb — hold, and slide left / right to adjust continuously (the drag stays active until the button is released); sliders, mute buttons, the device switches, their dropdowns and the gear always respond to the mouse — the whole panel stays clickable for the entire session, no restart needed; muting one greys out its slider and percentage just like an app row; percentages show the bare number (no `%` suffix), like the native flyout, and never flash to 0 on a transient COM failure.
-- **Bottom device bar**: microphone switch (left) and speaker switch (right), each shown with its glyph + current device name; clicking a switch opens its device menu upward above that switch (slide + fade), and clicking the same switch again, or anywhere outside, plays the matching slide-down + fade exit before closing. Picking the other switch while a menu is open plays the full two-phase motion — the old menu fades out where it is (above its own switch) and the new one then slides in above the other switch — instead of swapping its contents in place, switching menus never teleports or blinks. The menu is exactly as wide as the switch that opened it and lists each device as glyph + short name ("K02BS", "EDIFIER M30" — the generic 扬声器 / 麦克风 prefix is dropped), sorted the same way (Latin A–Z, then Chinese by pinyin); the active device carries a green dot and names wider than the menu scroll sideways. The dropdown card itself is the device chip stretched upward: because the popup is its own window it cannot borrow the card's translucency, so it is fully opaque in both themes using the composited colours of the chip (light #F2F3EF fill / #C6C7C0 stroke, dark #3C3E3B fill / #4B4B49 stroke — SlotBrush + SetBorderBrush over the card) with the same 8 px radius, the same 1 px hairline and the same label / ink colours; every row is a chip-styled slot (6 px radius, 2 px inset, the same soft hover fill), with a short downward soft shadow so the background never shows through it. Switching the device from this menu does not raise the device-switch toast. Switching the output device while the panel is open glides the panel height to the new row count instead of snapping.
-- **Per-output-device memory**: application volumes / mute states are remembered separately for each output device and re-applied when you switch.
-- **Settings** (gear): compressed into a panel as wide as the volume page with a fixed height and a four-icon horizontal nav (General / Tray / Notifications / Shortcuts) — switching tabs never changes the window height. General: auto start with Windows, hide the "System sounds" row, hide the "Wallpaper" (Wallpaper Engine) row — all three ON by default. Tray: wheel step (1–5 %, default 3 %) and middle-click action (mute–unmute / switch to the next output device / **switch to the next input device**). Notifications: **音量调节提示** (floating volume OSD while changing speaker volume with the tray wheel / middle-click, default ON) and **设备切换提示** (device-switch toast, default ON). Shortcuts: five global hotkey boxes — show/toggle the volume flyout, mute the speaker, mute the microphone, switch to the next output device, switch to the next input device; click a box, press a combination (Ctrl / Alt / Shift / Win + key, or F1–F24), Backspace clears, Esc cancels; **right-click a box to reset it to "未设置"**, and a combo already assigned elsewhere clears the old binding. Rows use short single-line titles with a native Windows type hierarchy (Segoe UI Variable, title / group header / row levels). Reset to defaults is a soft red pill button in the top-right of the settings header and asks for confirmation in a themed in-panel dialog with a warning badge. Switching between the volume and settings pages slides the incoming page over the outgoing one on its opaque card surface while the window height glides between layouts — no cross-fade ghost, no blank frame, no per-frame window resizing.
-- **Tray**: the flyout is a tool window, so it never appears in Alt+Tab / the task switcher; left click opens the panel when hidden and closes it when open (when the icon lives in the hidden-icons overflow flyout, the panel waits for Explorer's overflow flyout to finish collapsing and then rises, so the two animations never overlap or stutter); middle click runs the action chosen in settings (mute / unmute the speaker by default, or switch to the next output / input device) and the tray glyph flips between the crossed and normal speaker on the same click, with no visible delay; **scrolling the mouse wheel over the tray icon** changes the speaker volume by the configured step and shows a compact native-style volume readout (glyph · progress bar · percentage) centred on the tray icon and fading out after about two seconds; right click opens a Windows 11 style rounded menu (themed, soft shadow, hover highlight) with *设置*, *声音设置* (opens Windows' own Sound settings page) and *退出*. The tray icon's hover tooltip yields to both popups.
-- **Device-switch notification**: switching the default speaker or microphone shows a compact bottom-right pill (156 × 42, device glyph + name) that follows the theme (light in light mode, native #2C2C2C in dark mode); it only names the side that changed. While the main volume page is open the toast is suppressed (the page shows the change itself), on the settings page it still appears, and opening the panel dismisses any visible toast immediately.
-- **Desktop & Start-menu shortcuts**: the first launch creates `VolumePop.lnk` on the desktop and in the Start-menu programs folder, pointing at the running exe with its embedded app icon — a flat **ink-black / cream four-bar waveform** design. Existing shortcuts (including pinned entries) are never rewritten or deleted by later versions, so an update leaves them exactly as they are.
-- **Theme & acrylic**: the main flyout (volume + settings pages) and the tray context menu sit on a **real-time Windows 11 acrylic surface** rendered by the DWM compositor behind the card (its own click-through, topmost, rounded backdrop window that tracks the card's visible rectangle every frame, including slide / resize / page transitions). Because the blur is live, the surface always shows what is actually behind it — even a native flyout opened first — at zero application CPU, and it comes with the native corner rounding and drop shadow. Density is calibrated against the native flyouts (about 85–87 % tint); the DWM dark outer rim is suppressed so the card's own 1 px hairline (calibrated to the native flyout edge) defines the outline. The compact popups — wheel volume OSD, device-switch toast and the device dropdown — draw their own native-style card instead, because the DWM acrylic drop shadow is far too large for them: a near-white pill (89 % whole-card opacity for the OSD / toast; the device dropdown is fully opaque, #F2F3EF in the light theme and #3C3E3B in the dark theme, matching the composited device chips), a crisp 1 px hairline and a short soft downward shadow calibrated against the native volume readout / toast (border uniformly ≈ 230 on white, interior ≈ 248), instead of the wide heavy DWM shadow. In dark mode the compact pills and the dropdown use the native quick-settings surface colours (#2C2C2E OSD with #3C3C3E strokes, #3C3E3B dropdown with #4B4B49 strokes — the dropdown mirrors the dark device chip it drops out of) instead of a see-through tint. Tiles and settings cards follow the same native hierarchy in dark mode — a subtle translucent white (#14FFFFFF) over the dark acrylic card with clearly visible native-like strokes (#12FFFFFF), so the device chips and settings cards sit slightly brighter than the card like the native tiles do. Slider fills, switches, selections and live-meter tints follow the user's Windows accent colour and update live — including while the volume flyout is open. Typography uses Segoe UI Variable (native Windows 11 text/display faces) with a clear title / group / row hierarchy.
-- **Fast logon start**: the tray icon is registered as the very first step of startup (before settings, audio or XAML); hotkeys are bound immediately after the tiny settings file is read; only then are the theme, audio notifier and the main window created in a single high-priority dispatcher step right after the first frame. The OSD / toast windows are created lazily on first use, the peak meter thread only starts when the panel opens, and the remaining one-time work (auto-start entry, shortcuts, tray glyph sync, warm-up caches) runs in small background steps spread over the first seconds so a click right after logon is never stuck behind it. ReadyToRun images cut JIT time, the compressed single-file keeps the download small, and the tray registration retries if the taskbar is not ready yet — so the app is live in the tray almost immediately at logon.
-- **Stability on 1.1.6**: picking another speaker / microphone from the device dropdown no longer stutters while the menu closes — the default-endpoint COM call runs on a worker thread, the panel refresh and tray resync wait until the 250 ms slide/fade exit animation is done, the tray tooltip's device name is read off the UI thread (a synchronous `FriendlyName` read right after a switch blocked for ~100 ms on Bluetooth endpoints), and the duplicate default-device notifications raised by one switch are coalesced.
-- **Stability on 1.1.5**: pressing a volume slider on its track (not just the thumb), holding and sliding left / right now adjusts the volume continuously — the custom drag handler is registered with `handledEventsToo: true` and `IsMoveToPointEnabled` is off, so the WPF Slider no longer marks the press as handled before the drag can start (previously the value jumped once and the external volume update snapped it back while the button was held). Tray middle-click mute with the OSD enabled now sends one `NIM_MODIFY` instead of two: the tooltip suppression travels with the icon update and the OSD window creation / panel refresh runs after the mouse hook callback returns, so the hook no longer stalls mouse input and Explorer is not asked to coalesce a second notification ~60 ms later.
-- **Stability on 1.1.4**: clicking the blank area outside an open flyout now starts the normal slide-down + fade collapse immediately (zero pre-delay, no 600 ms suppression) while preserving the collapse animation. Card corners use an 8 px antialiased radius (WPF `SnapsToDevicePixels=False` on the card) aligned with the DWM acrylic rounded corner, removing clipped / jagged corners.
-- **Stability on 1.1.3**: fixed the occasional one-frame flash when opening the flyout from the tray — animation `Completed` handlers now assign the final base value before detaching the animation, so neither `CardSlide.Y` nor `Opacity` (and thus the DWM acrylic backdrop) snaps back to its pre-animation value for a frame. Clicking the blank area outside an open flyout now dismisses it instantly with no slide/fade tail and no 600 ms outside-click suppression window (measured 4–9 ms until the window is gone).
-- **Stability on 1.1.2**: opening the main flyout from the tray dismisses the wheel volume OSD and the device-switch toast on the spot, with no downward slide / ghost trail. Tray middle-click mute now sends one synchronous, coalesced `NIM_MODIFY` for the icon + tooltip, so the crossed-speaker glyph flips in the same frame as the mute write (~8–12 ms) instead of occasionally waiting hundreds of milliseconds for Explorer to drain queued notifications.
-- **Stability on 1.1.1**: a middle click on the tray icon toggles mute in the button-down hook callback itself, instead of waiting for the button release and Explorer's post-release tray callback, and the icon + tooltip update is merged into a single `NIM_MODIFY` so Explorer never throttles the crossed-speaker swap; opening the flyout after the speaker / microphone volume changed while it was hidden writes the live device values into the controls before the first frame, so the card never flashes the previous volume and then jumps.
-- **Stability on 1.1.0**: opening the flyout right after an app exits (or while it exits with the flyout open) no longer leaves the card one row too tall with a blank strip below the device bar — the dead row is pruned before layout and the height always matches the rows on screen; dragging the speaker slider stays smooth and never dismisses the flyout; the device-switch menu animation, the page transitions and rapid open/close sequences have no flicker.
-- **Hidden apps**: idle background sessions with no audio-control purpose (such as Logitech G HUB's `LightingService.exe`) are excluded permanently; add or remove exe / app names in `HiddenApps` in `%AppData%\VolumePop\settings.json`.
-- Single instance, settings stored in `%AppData%\VolumePop\settings.json`.
+- **Windows 11 style tray flyout** — slides up beside the taskbar, real-time DWM acrylic, follows the light / dark theme automatically.
+- **Speaker & microphone rows** — press anywhere on a slider (track or thumb), hold and slide to adjust continuously; wheel step and mute buttons; percentages never flash to 0.
+- **Per-app volume rows** — every audio session on the current output, named like Task Manager; click the icon to mute, hover + wheel to adjust, and a live activity meter glows on the slider while the app plays sound.
+- **Device bar** — switch the default speaker / microphone from an animated dropdown menu; app volumes are remembered per output device.
+- **Tray icon & interactions** — the icon mirrors volume / mute like the native speaker; left click toggles the panel, middle click runs the configured action (mute by default), wheel changes volume with a compact OSD, right click opens the menu (Settings / Windows Sound settings / Exit).
+- **Notifications** — wheel volume OSD and device-switch toast, both optional in settings.
+- **Settings page** — auto start, hide the "System sounds" / "Wallpaper" rows, wheel step, middle-click action, notification toggles, five global hotkeys.
+- **Misc** — creates desktop / Start-menu shortcuts on first launch (never rewritten by later versions), single instance, settings in `%AppData%\VolumePop\settings.json`, configurable hidden apps.
 
-## Download
+## Recent updates
 
-See [Releases](../../releases):
+- **v1.1.6** — switching speaker / microphone from the device dropdown no longer stutters the menu's close animation.
+- **v1.1.5** — volume sliders accept press-and-slide from anywhere on the track (not just the thumb); tray middle-click mute sends a single tray notification with no icon delay.
+- **v1.1.4** — fixed a one-frame flash when the open animation finished; clicking blank space collapses the panel instantly while keeping the slide / fade animation; card corners rounded 8 px to match the acrylic corner.
 
-| File | Notes |
+## Download / 下载
+
+See [Releases](../../releases) / 见 Releases 页面：
+
+| File / 文件 | Notes / 说明 |
 | --- | --- |
-| `VolumePop.exe` | Self-contained single file (recommended, no .NET install needed) |
-| `VolumePop-lite.exe` | Framework-dependent single file (~1–2 MB, requires .NET 8 Desktop Runtime) |
+| `VolumePop.exe` | Self-contained single file (recommended, no .NET install needed) / 自包含单文件（推荐，无需安装 .NET） |
+| `VolumePop-lite.exe` | ~1–2 MB, needs .NET 8 Desktop Runtime / 依赖框架（需安装 .NET 8 桌面运行时） |
 
-## Build (GitHub Actions)
+## Build / 构建
 
-Every push to `main` builds both variants and refreshes the `v1.0.0` release.
-Pushing a `v*` tag publishes a release under that tag. All compilation happens on GitHub Actions — nothing needs to be installed locally.
-
-Local build (optional):
+Pushes to `main` build both variants; pushing a `v*` tag publishes a release under that tag. / 推送到 `main` 会构建两个变体；推送 `v*` 标签会按该标签发布 Release。
 
 ```powershell
 dotnet publish src/VolumePop/VolumePop.csproj -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
 ```
 
-## License
+## License / 许可
 
 MIT
+
+---
+
+## 中文说明
+
+轻量的 Windows 11 风格系统托盘音量弹窗，使用 C# / WPF (.NET 8) + NAudio 构建。
+
+### 功能
+
+- **Win11 风格托盘弹窗**：从任务栏旁滑出，实时 DWM 亚克力毛玻璃，自动跟随系统深浅色主题。
+- **扬声器 / 麦克风行**：滑块按在轨道任意位置（不只是圆点）按住即可左右滑动连续调节；支持滚轮步进与静音按钮；百分比不会闪 0。
+- **应用音量行**：列出当前输出设备上的所有应用音量（任务管理器式命名）；点图标静音、悬停滚轮调节；应用发声时滑块上有实时活动光带。
+- **设备栏**：通过带动效的下拉菜单切换默认扬声器 / 麦克风；各应用音量按输出设备分别记忆。
+- **托盘图标与交互**：图标与原生扬声器一致地反映音量 / 静音；左键开合面板、中键执行设置的动作（默认为静音）、滚轮调节并显示音量 OSD、右键菜单（设置 / 声音设置 / 退出）。
+- **通知**：滚轮音量 OSD 与设备切换 Toast，均可在设置中关闭。
+- **设置页**：开机自启、隐藏“系统声音” / “Wallpaper”行、滚轮步进、中键动作、通知开关、五个全局快捷键。
+- **其它**：首次启动创建桌面 / 开始菜单快捷方式（后续版本不会改写）；单实例；配置存于 `%AppData%\VolumePop\settings.json`；可配置隐藏应用。
+
+### 最近更新
+
+- **v1.1.6** — 设备下拉菜单切换扬声器 / 麦克风时，小弹窗收起动画全程流畅不卡顿。
+- **v1.1.5** — 音量滑块按在轨道任意位置按住即可左右滑动调节（不再只限圆点）；托盘中键静音只发一次托盘通知，图标刷新不再延迟。
+- **v1.1.4** — 修复展开动画结束的一帧闪屏；点击空白处立即收起且保留滑动淡出动效；卡片四角圆角 8 px，与亚克力圆角对齐。
