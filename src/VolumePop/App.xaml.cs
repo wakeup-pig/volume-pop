@@ -26,6 +26,9 @@ public partial class App : Application
     private int _themeQueued;
     private string _trayTip = string.Empty; // desired tooltip; hidden while a popup (panel / OSD) covers the tray
     private string? _tipDeviceName;
+    private string? _notifiedOutputId;      // last default output the tray resync ran for (dedupes Windows' burst of notifications)
+    private int _tipNameLookup;             // 1 while a background FriendlyName lookup is in flight
+    private int _tipNameAgain;              // 1 when another lookup was requested meanwhile
 
     public SettingsService Settings { get; private set; } = null!;
     public AudioService Audio { get; private set; } = null!;
@@ -327,15 +330,97 @@ public partial class App : Application
     {
         try
         {
+            // Resolve the new default output's display name on a worker thread: reading FriendlyName
+            // right after a default-endpoint switch can block inside the audio service for ~100 ms
+            // (measured 104-110 ms on Bluetooth endpoints), and doing that inside the UI-thread
+            // resync froze the device menu's close animation.
+            if (flow == DataFlow.Render) QueueTipDeviceNameRefresh();
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 EnsureAudio();
-                if (flow == DataFlow.Render) { _tipDeviceName = null; SyncTrayFromDevice(); }
-                else _window?.RefreshNow();
-                _window?.OnDefaultDeviceChanged(flow == DataFlow.Render, flow == DataFlow.Capture);
+                void Apply()
+                {
+                    if (flow == DataFlow.Render)
+                    {
+                        // One switch raises several Multimedia notifications (Windows propagates the
+                        // default across the three roles): resync the tray / panel only once.
+                        string? id = null;
+                        try { id = AudioService.DeviceId(Audio.DefaultOutput()); } catch { }
+                        if (id != null && string.Equals(id, _notifiedOutputId, StringComparison.Ordinal)) return;
+                        _notifiedOutputId = id;
+                        SyncTrayFromDevice();
+                    }
+                    else _window?.RefreshNow();
+                    _window?.OnDefaultDeviceChanged(flow == DataFlow.Render, flow == DataFlow.Capture);
+                }
+                // Let the device menu finish its exit animation first; the tray resync and panel
+                // refresh run right after it instead of stalling its frames.
+                var win = _window;
+                if (win != null) win.RunAfterMenuClose(Apply);
+                else Apply();
             }));
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Reads the default output's display name off the UI thread and updates the tray tooltip once
+    /// it is known. Concurrent requests are coalesced (a request during a lookup re-runs it once).
+    /// </summary>
+    private void QueueTipDeviceNameRefresh()
+    {
+        if (Interlocked.Exchange(ref _tipNameLookup, 1) == 1)
+        {
+            Interlocked.Exchange(ref _tipNameAgain, 1);
+            return;
+        }
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            string name = "";
+            try
+            {
+                var dev = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                name = dev?.FriendlyName ?? "";
+            }
+            catch { }
+            try
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _tipNameLookup = 0;
+                    bool again = Interlocked.Exchange(ref _tipNameAgain, 0) == 1;
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        string shortName = ShortTipName(name);
+                        if (shortName != _tipDeviceName)
+                        {
+                            _tipDeviceName = shortName;
+                            RefreshTrayTipText();
+                        }
+                    }
+                    if (again) QueueTipDeviceNameRefresh();
+                }));
+            }
+            catch { _tipNameLookup = 0; }
+        });
+    }
+
+    /// <summary>Re-formats the tray tooltip with the current device name (shown unless the panel / OSD hides it).</summary>
+    private void RefreshTrayTipText()
+    {
+        if (!_hasTrayVolume || double.IsNaN(_trayPercent)) return;
+        int pct = (int)Math.Round(Math.Clamp(_trayPercent, 0, 100));
+        _trayTip = _trayMuted ? $"扬声器 ({OutputTipName()}): 静音" : $"扬声器 ({OutputTipName()}): {pct}%";
+        ApplyTrayTip();
+    }
+
+    private static string ShortTipName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "扬声器";
+        int open = name.IndexOf('('), close = name.LastIndexOf(')');
+        if (open > 0 && close > open) name = name[(open + 1)..close];
+        name = name.Trim();
+        return name.Length > 0 ? name : "扬声器";
     }
 
     private bool _volumeNotifyQueued;
@@ -446,15 +531,23 @@ public partial class App : Application
     private string OutputTipName()
     {
         if (_tipDeviceName != null) return _tipDeviceName;
+        // A background lookup is already running (the default output just changed): never do a
+        // synchronous FriendlyName read on this path, it is the call that blocked the UI thread.
+        if (Volatile.Read(ref _tipNameLookup) == 1)
+        {
+            QueueTipDeviceNameRefresh();
+            return "扬声器";
+        }
         try
         {
             EnsureAudio();
             string? name = Audio.DefaultOutput()?.FriendlyName;
-            if (string.IsNullOrWhiteSpace(name)) return "扬声器";
-            int open = name.IndexOf('('), close = name.LastIndexOf(')');
-            if (open > 0 && close > open) name = name[(open + 1)..close];
-            _tipDeviceName = name.Trim();
-            return _tipDeviceName;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                _tipDeviceName = ShortTipName(name);
+                return _tipDeviceName;
+            }
+            return "扬声器";
         }
         catch { return "扬声器"; }
     }

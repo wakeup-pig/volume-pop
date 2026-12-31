@@ -89,6 +89,8 @@ public partial class MainWindow : Window
     private bool _spkDragging;
     private bool _micDragging;
     private bool _menuClosing;
+    private long _menuCloseDeadline;
+    private bool _deviceSwitchInFlight;
     private int _menuGen;
     private int _sizeGen;
     private double _settingsHeight = -1;
@@ -1997,6 +1999,10 @@ public partial class MainWindow : Window
         }
         if (_menuClosing) return; // exit animation already running
         _menuClosing = true;
+        // Slide 250 ms + fade 220 ms: callers that must not stall this motion defer their work
+        // with RunAfterMenuClose (Environment.TickCount64 based, so it also works after the
+        // animation's Completed callback would have closed the popup).
+        _menuCloseDeadline = Environment.TickCount64 + 270;
         int gen = ++_menuGen;
         // Mirror of the opening motion (slide down 10 px + fade 220 ms). Both animations start
         // from the current animated values, so clicking again mid-entrance continues smoothly
@@ -2024,6 +2030,31 @@ public partial class MainWindow : Window
         };
         MenuSlide.BeginAnimation(TranslateTransform.YProperty, slide);
         MenuFade.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> once the device menu's exit animation has finished. Choosing a
+    /// device closes the menu with a 250 ms slide/fade, while the switch itself (a synchronous COM
+    /// call) and the panel reset + tray resync that follow are heavy enough to drop every frame of
+    /// that motion if they run inside the click handler. Everything that is not needed to start the
+    /// exit animation is therefore deferred past the close; when no menu is closing the action runs
+    /// immediately.
+    /// </summary>
+    public void RunAfterMenuClose(Action action)
+    {
+        long left = _menuCloseDeadline - Environment.TickCount64;
+        if (left <= 0 || !DevicePopup.IsOpen)
+        {
+            try { action(); } catch { }
+            return;
+        }
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(left + 10) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            try { action(); } catch { }
+        };
+        timer.Start();
     }
 
     /// <summary>
@@ -2192,17 +2223,37 @@ public partial class MainWindow : Window
             btn.Content = grid;
             btn.Click += (_, _) =>
             {
+                if (_deviceSwitchInFlight) return;
+                _deviceSwitchInFlight = true;
                 CloseDeviceMenu(animate: true);
                 // Our own menu choice: silence the device-switch toast for this change.
                 _suppressToastUntil = Environment.TickCount64 + 1500;
                 _pendingOutChange = _pendingInChange = false;
                 _deviceToastTimer?.Stop();
-                bool ok = AudioService.SetDefault(dev, capture);
-                if (ok)
+                // SetDefault is a synchronous COM call (tens of ms, more on Bluetooth endpoints)
+                // and the refresh that follows re-reads the new endpoint + sessions: both used to
+                // run inside this click handler on the UI thread and froze the menu's close
+                // animation for its entire duration. The COM switch now runs on a worker thread and
+                // the panel refresh waits until the close animation has finished.
+                string targetId = id;
+                bool toCapture = capture;
+                System.Threading.Tasks.Task.Run(() =>
                 {
-                    if (capture) _inputId = null; else _outputId = null;
-                    Refresh(force: true);
-                }
+                    bool ok = false;
+                    try { ok = PolicyConfig.SetDefaultEndpoint(targetId, toCapture); }
+                    catch { }
+                    try
+                    {
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            _deviceSwitchInFlight = false;
+                            if (!ok) return;
+                            if (toCapture) _inputId = null; else _outputId = null;
+                            RunAfterMenuClose(() => Refresh(force: true));
+                        }));
+                    }
+                    catch { }
+                });
             };
             MenuPanel.Children.Add(btn);
         }
