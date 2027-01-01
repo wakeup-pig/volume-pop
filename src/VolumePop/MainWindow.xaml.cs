@@ -127,8 +127,16 @@ public partial class MainWindow : Window
     private long _closeStartTick;
     private long _closeDeadlineTick;
     // Outside-click fallback that does not depend on the low-level mouse hook or window focus.
-    private DispatcherTimer? _outsideClickPoll;
-    private bool _pollLWasDown, _pollRWasDown;
+    // Runs on its own thread (never on the dispatcher) so a busy UI thread over a fullscreen
+    // game cannot delay the press detection.
+    private readonly object _pollLock = new();
+    private Thread? _outsidePollThread;
+    private volatile bool _outsidePollWanted;
+    // Physical-pixel screen rectangle of the card, refreshed on the UI thread (SyncBackdrop)
+    // and read by the polling thread to recognise a press on the card without touching WPF.
+    private sealed class ScreenRect { public int L, T, R, B; }
+    private volatile ScreenRect? _cardScreen;
+    private static int _ownIntegrityRid = -1;
 
     private bool _settingsShown;
     private int _pageGen;
@@ -466,6 +474,7 @@ public partial class MainWindow : Window
 
     public void ShowNearTray(bool showSettings = false)
     {
+        Diag.Log("open");
         // Marks the tray press as handled, so a genuine outside click right after the panel
         // opens is never mistaken for a stray report from that same press.
         _lastTrayToggleTick = Environment.TickCount64;
@@ -591,70 +600,140 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Starts/restarts the press-polling fallback used to dismiss the flyout on an outside click.
-    /// The global low-level mouse hook is ignored while a higher-integrity (administrator / anti-cheat
-    /// protected) game owns the foreground, and a window that never received activation gets no
-    /// Deactivated event either, so the flyout used to stay on screen until the game was closed.
-    /// GetAsyncKeyState reports the physical button state for the whole desktop regardless of the
-    /// foreground window's privilege level, so polling the left/right press edge catches the click.
+    /// Starts the outside-click fallback: a dedicated thread polling the physical mouse buttons
+    /// through GetAsyncKeyState. It exists because the global low-level mouse hook can be silent
+    /// while a higher-integrity (administrator / anti-cheat protected) game owns the foreground,
+    /// and the flyout — which never receives activation there — gets no Deactivated event either.
+    /// The poll lives off the UI thread on purpose: over a fullscreen game the layered WPF
+    /// window's software rendering can keep the dispatcher busy for long stretches, which delayed
+    /// a DispatcherTimer tick by hundreds of milliseconds — the press was noticed late and the
+    /// panel lingered. A plain thread keeps its 6 ms cadence and hands the dismissal to the
+    /// dispatcher at Send priority (ahead of pending render work).
     /// </summary>
     private void StartOutsideClickPoll()
     {
-        _pollLWasDown = (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0;
-        _pollRWasDown = (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0;
-        if (_outsideClickPoll == null)
+        lock (_pollLock)
         {
-            _outsideClickPoll = new DispatcherTimer(DispatcherPriority.Normal)
+            _outsidePollWanted = true;
+            if (_outsidePollThread is { IsAlive: true }) return;
+            var t = new Thread(OutsidePollLoop)
             {
-                Interval = TimeSpan.FromMilliseconds(20)
+                IsBackground = true,
+                Name = "VolumePop.OutsideClickPoll"
             };
-            _outsideClickPoll.Tick += (_, _) => PollOutsideClick();
+            _outsidePollThread = t;
+            t.Start();
         }
-        if (!_outsideClickPoll.IsEnabled) _outsideClickPoll.Start();
     }
 
-    private void StopOutsideClickPoll() => _outsideClickPoll?.Stop();
+    private void StopOutsideClickPoll() => _outsidePollWanted = false;
 
-    private void PollOutsideClick()
+    private void OutsidePollLoop()
     {
-        if (!_isOpen || _closing || !IsVisible)
+        bool prevL = (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0;
+        bool prevR = (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0;
+        while (true)
         {
-            _outsideClickPoll?.Stop();
-            return;
+            Thread.Sleep(6);
+            lock (_pollLock)
+            {
+                if (!_outsidePollWanted)
+                {
+                    _outsidePollThread = null;
+                    return;
+                }
+            }
+            bool l = (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0;
+            bool r = (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            bool pressed = (l && !prevL) || (r && !prevR);
+            prevL = l;
+            prevR = r;
+            if (!pressed) continue;
+            if (!NativeMethods.GetCursorPos(out var pt)) continue;
+            int x = pt.X, y = pt.Y;
+            // A press on the tray icon belongs to the tray toggle; a press on the card (or inside
+            // the open device menu, which the UI-thread check filters) is inside our own UI.
+            // Everything else dismisses the flyout — immediately when it lands on a game.
+            try { if (IsPointOverTrayIcon?.Invoke(x, y) == true) continue; } catch { }
+            if (IsPointInCardAnyThread(x, y)) continue;
+            Diag.Log($"poll press ({x},{y}) elevated={IsPointOverElevatedWindow(x, y)}");
+            int gen = Volatile.Read(ref _animGen);
+            try
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+                {
+                    if (gen != _animGen || _closing || !IsVisible) return;
+                    CloseFromOutsideClick(x, y);
+                }));
+            }
+            catch { }
         }
-        bool lNow = (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0;
-        bool rNow = (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0;
-        bool pressed = (lNow && !_pollLWasDown) || (rNow && !_pollRWasDown);
-        _pollLWasDown = lNow;
-        _pollRWasDown = rNow;
-        if (!pressed) return;
-        if (!NativeMethods.GetCursorPos(out var pt)) return;
-        // A press on the tray icon belongs to the tray toggle; a press on the card, the device
-        // dropdown or a scrollbar is inside the UI. Everything else dismisses the flyout.
-        if (IsPointOverTrayIcon?.Invoke(pt.X, pt.Y) == true) return;
-        if (IsPointInOwnUi(pt.X, pt.Y)) return;
-        // Only the polling fallback lands here when another window owns the foreground (the
-        // elevated / anti-cheat game case: the mouse hook is silent and the flyout never got
-        // activated). While that window owns the screen the compositor can throttle our window,
-        // so the slide-down cannot be seen and the panel just sits there until the guard timer
-        // kicks in — perceived as a delay. Dismiss on the spot instead; the animated close is
-        // still used whenever the flyout itself holds the foreground (normal desktop clicks,
-        // where the mouse hook handles the press first anyway).
-        bool foregroundOurs = IsForegroundOwned();
-        CloseFromOutsideClick(pt.X, pt.Y, instant: !foregroundOurs);
     }
 
-    private bool IsForegroundOwned()
+    /// <summary>
+    /// True when the physical point lies on a window owned by a process at a higher integrity
+    /// level than this one — in practice the administrator / anti-cheat protected game the user
+    /// is playing. A click there must dismiss the flyout on the spot: over a fullscreen game the
+    /// layered window's slide/fade is throttled or skipped by the compositor, so the animated
+    /// close is only perceived as a delay. Ordinary desktop windows (same integrity) keep the
+    /// smooth slide-out.
+    /// </summary>
+    private bool IsPointOverElevatedWindow(int x, int y)
     {
         try
         {
-            var fg = NativeMethods.GetForegroundWindow();
-            if (fg == IntPtr.Zero) return false;
-            var root = NativeMethods.GetAncestor(fg, 2 /* GA_ROOT */);
-            var h = new WindowInteropHelper(this).Handle;
-            return root == h || IsDevicePopupHwnd(root);
+            var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = x, Y = y });
+            if (hit == IntPtr.Zero) return false;
+            var root = NativeMethods.GetAncestor(hit, 2 /* GA_ROOT */);
+            if (root == IntPtr.Zero) return false;
+            NativeMethods.GetWindowThreadProcessId(root, out uint pid);
+            if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+            return ProcessIntegrityRid((int)pid) > OwnIntegrityRid();
         }
         catch { return false; }
+    }
+
+    private static int OwnIntegrityRid()
+    {
+        if (_ownIntegrityRid < 0) _ownIntegrityRid = ProcessIntegrityRid(Environment.ProcessId);
+        return _ownIntegrityRid;
+    }
+
+    /// <summary>
+    /// Mandatory-label RID of a process token (0x2000 medium, 0x3000 high, 0x4000 system).
+    /// A protected process that refuses PROCESS_QUERY_LIMITED_INFORMATION (access denied) counts
+    /// as System so it always outranks us; a process that already exited counts as ours.
+    /// </summary>
+    private static int ProcessIntegrityRid(int pid)
+    {
+        try
+        {
+            IntPtr h = NativeMethods.OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+            if (h == IntPtr.Zero)
+                return Marshal.GetLastWin32Error() == 5 ? 0x4000 : 0x2000;
+            try
+            {
+                if (!NativeMethods.OpenProcessToken(h, 0x0008 /* TOKEN_QUERY */, out var tok)) return 0x2000;
+                try
+                {
+                    NativeMethods.GetTokenInformation(tok, 25 /* TokenIntegrityLevel */, IntPtr.Zero, 0, out int size);
+                    if (size <= 0) return 0x2000;
+                    IntPtr buf = Marshal.AllocHGlobal(size);
+                    try
+                    {
+                        if (!NativeMethods.GetTokenInformation(tok, 25, buf, size, out _)) return 0x2000;
+                        IntPtr sid = Marshal.ReadIntPtr(buf); // TOKEN_MANDATORY_LABEL.Label.Sid
+                        int count = Marshal.ReadByte(sid, 1); // SID.SubAuthorityCount
+                        if (count < 1) return 0x2000;
+                        return Marshal.ReadInt32(sid, 8 + 4 * (count - 1)); // last SubAuthority = RID
+                    }
+                    finally { Marshal.FreeHGlobal(buf); }
+                }
+                finally { NativeMethods.CloseHandle(tok); }
+            }
+            finally { NativeMethods.CloseHandle(h); }
+        }
+        catch { return 0x2000; }
     }
 
     private void AttachRenderHeartbeat()
@@ -674,16 +753,16 @@ public partial class MainWindow : Window
         CompositionTarget.Rendering -= OnCompositionFrame;
     }
 
-    private bool IsPointInOwnUi(int x, int y)
+    /// <summary>True when the physical point lies on the open device dropdown (a popup HWND of
+    /// this process, checked by its screen rect on the UI thread).</summary>
+    private bool IsPointInOpenDeviceMenu(int x, int y)
     {
         try
         {
-            var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = x, Y = y });
-            if (hit == IntPtr.Zero) return false;
-            var root = NativeMethods.GetAncestor(hit, 2 /* GA_ROOT */);
-            var h = new WindowInteropHelper(this).Handle;
-            if (root == h) return true;
-            return IsDevicePopupHwnd(root);
+            if (!DevicePopup.IsOpen) return false;
+            if (PresentationSource.FromVisual(MenuBorder) is not HwndSource src) return false;
+            if (!NativeMethods.GetWindowRect(src.Handle, out var r)) return false;
+            return x >= r.Left && x <= r.Right && y >= r.Top && y <= r.Bottom;
         }
         catch { return false; }
     }
@@ -835,9 +914,30 @@ public partial class MainWindow : Window
 
     private void SyncBackdrop()
     {
-        if (_backdrop is not { IsVisible: true }) return;
         var (sx, sy) = DpiScale();
-        _backdrop.MoveTo(CardRect(), sx, sy);
+        var rc = CardRect();
+        _cardScreen = new ScreenRect
+        {
+            L = (int)Math.Floor(rc.X * sx),
+            T = (int)Math.Floor(rc.Y * sy),
+            R = (int)Math.Ceiling((rc.X + rc.Width) * sx),
+            B = (int)Math.Ceiling((rc.Y + rc.Height) * sy)
+        };
+        if (_backdrop is not { IsVisible: true }) return;
+        _backdrop.MoveTo(rc, sx, sy);
+    }
+
+    /// <summary>
+    /// True when a physical screen point is over the visible card, using the rectangle snapshot
+    /// published by <see cref="SyncBackdrop"/>: safe to call from the polling thread (no WPF
+    /// objects, no WindowFromPoint — layered WPF windows are invisible to WindowFromPoint, it
+    /// reports the desktop underneath them). Authoritative hit-testing still happens on the UI
+    /// thread in CloseFromOutsideClick.
+    /// </summary>
+    private bool IsPointInCardAnyThread(int x, int y)
+    {
+        var r = _cardScreen;
+        return r != null && x >= r.L && x <= r.R && y >= r.T && y <= r.B;
     }
 
     /// <summary>
@@ -901,9 +1001,16 @@ public partial class MainWindow : Window
             if (IsPointInCard(p)) return;
         }
         catch { }
+        if (IsPointInOpenDeviceMenu(x, y)) return;
         // Start the normal slide-down + fade immediately (no 600 ms suppression, no pre-delay),
-        // but keep the collapse animation the user expects. `instant` is reserved for the
-        // polling fallback when another window owns the foreground (see PollOutsideClick).
+        // but keep the collapse animation the user expects. A click that landed on a window of a
+        // higher-integrity process (an elevated game) is the exception: the compositor is
+        // throttled behind a fullscreen game, so the animated close is only seen late — hide on
+        // the spot instead. Decided from the window under the click point, never from "who owns
+        // the foreground now": on the desktop the foreground has already moved to the clicked
+        // window by the time the hook report is handled here, which is not the same thing.
+        if (!instant) instant = IsPointOverElevatedWindow(x, y);
+        Diag.Log($"outside-close ({x},{y}) instant={instant}");
         HidePanel(instant);
     }
 
@@ -1115,6 +1222,7 @@ public partial class MainWindow : Window
 
     private void HidePanel(bool instant = false)
     {
+        Diag.Log($"hide-panel instant={instant} open={_isOpen} closing={_closing}");
         _deactivateTimer?.Stop();
         StopOutsideClickPoll();
         if (!_isOpen && !_closing)
@@ -1247,6 +1355,7 @@ public partial class MainWindow : Window
         StopPeakLoop();
         _backdrop?.Hide();
         Hide();
+        Diag.Log("hidden");
 
         // Give memory back only once the flyout stays closed: doing this on every hide stuttered
         // during rapid open/close clicking.
@@ -1286,7 +1395,25 @@ public partial class MainWindow : Window
         public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
 
         [DllImport("user32.dll")]
-        public static extern IntPtr GetForegroundWindow();
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint access, bool inheritHandle, int processId);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int returnLength);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int Left, Top, Right, Bottom; }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT { public int X, Y; }

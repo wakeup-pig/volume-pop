@@ -19,9 +19,9 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 
 ## Recent updates
 
+- **v1.2.0** — clicking outside the panel over a game (e.g. Game for Peace PC) now dismisses it on the spot with no delay: any outside click landing on an elevated (administrator / anti-cheat) window hides the panel instantly on every path — mouse hook or fallback — the fallback polls on its own thread so a busy UI thread over a fullscreen game can no longer slow the detection, and the panel hit test no longer relies on `WindowFromPoint` (it cannot see layered WPF windows).
 - **v1.1.9** — clicking outside the panel while a game (e.g. Game for Peace PC) is in the foreground now dismisses it immediately instead of after a short delay: the outside-click fallback finishes the hide on the spot when another window owns the foreground, and a composition-frame heartbeat ends the close at once whenever the animation is not actually being rendered.
 - **v1.1.8** — clicking outside the panel now closes it even while an administrator / anti-cheat protected game is in the foreground: a polling fallback detects mouse presses directly, so dismissal no longer depends on the global mouse hook or window activation.
-- **v1.1.7** — the flyout now dismisses reliably while a fullscreen game owns the screen: a click outside the panel always hides it, even when the compositor stops presenting the window (previously the close animation's completion callback never fired behind an exclusive-fullscreen game and the panel stayed visible forever).
 
 ## Download / 下载
 
@@ -65,6 +65,6 @@ MIT
 
 ### 最近更新
 
+- **v1.2.0** — 游戏（如和平精英 PC）画面上点击面板外空白处现在当场消失、完全无延迟：凡是落在高权限（管理员 / 反作弊）窗口上的外部点击，无论来自全局鼠标钩子还是兜底轮询，一律立即收起面板；外部点击兜底改到独立线程轮询，全屏游戏下 UI 线程再忙也不会拖慢检测；面板命中判断改看 UI 线程维护的卡片屏幕矩形，不再依赖看不见 WPF 分层窗口的 `WindowFromPoint`。
 - **v1.1.9** — 游戏（如和平精英 PC）在前台时，点击面板外的空白处立即收起、不再延迟：外部点击兜底路径在其它窗口占据前台时当场完成隐藏；同时监听合成帧心跳，收起动画实际未被渲染时立即结束收起。
-- **v1.1.8** — 在管理员 / 反作弊保护的游戏（如和平精英 PC）全屏或前台运行时，点击面板外的空白处同样立即收起面板：新增不依赖全局鼠标钩子与窗口激活状态的按键轮询兜底，直接检测鼠标按键按下并判断点击位置。
-- **v1.1.7** — 全屏游戏占用屏幕时弹窗也能可靠收起：点击面板外的空白处必定关闭弹窗，即使合成器已停止呈现窗口（此前在独占全屏游戏中收起动画的完成回调永不触发，面板会一直挂在屏幕上）。
+- **v1.1.8** — 在管理员 / 反作弊保护的游戏（如和平精英 PC）全屏或前台运行时，点击面板外的空白处同样立即收起面板：新增不依赖全局鼠标钩子与窗口激活状态的按键轮询兜底，直接检测鼠标按键按下并判断点击位置。

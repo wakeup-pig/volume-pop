@@ -353,6 +353,7 @@ public sealed class TrayIconHost : IDisposable
                 if (!overIcon && IsInsidePanel?.Invoke(info.pt.X, info.pt.Y) != true
                     && !IsSettingsOrThemeWindow(info.pt))
                 {
+                    Diag.Log($"hook outside ({info.pt.X},{info.pt.Y})");
                     var handler = OutsideClick;
                     if (handler != null)
                     {
@@ -452,8 +453,13 @@ public sealed class TrayIconHost : IDisposable
             h = NativeMethods.GetAncestor(h, 2 /* GA_ROOT */);
             var cls = new StringBuilder(128);
             NativeMethods.GetClassNameW(h, cls, cls.Capacity);
-            if (cls.ToString() is "ApplicationFrameWindow" or "CabinetWClass" or "Windows.UI.Core.CoreWindow")
+            string clsName = cls.ToString();
+            if (clsName is "ApplicationFrameWindow" or "CabinetWClass" or "Windows.UI.Core.CoreWindow")
                 return true;
+            // Only dialog-class windows can be the classic control / rundll32 theme tools: looking
+            // the process up for every other class (a fullscreen game's window above all) can
+            // stall this hook callback inside a protected process.
+            if (clsName != "#32770") return false;
             NativeMethods.GetWindowThreadProcessId(h, out uint pid);
             if (pid != 0)
             {
