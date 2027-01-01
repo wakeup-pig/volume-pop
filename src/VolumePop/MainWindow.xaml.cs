@@ -115,6 +115,7 @@ public partial class MainWindow : Window
     private int _openRefreshGen;
     private DispatcherTimer? _overflowOpenTimer;
     private DispatcherTimer? _trimTimer;
+    private DispatcherTimer? _hideGuardTimer;
 
     private bool _settingsShown;
     private int _pageGen;
@@ -1075,6 +1076,28 @@ public partial class MainWindow : Window
             if (gen != _animGen || !_closing) return;
             FinishHide();
         };
+        // Render-free completion guard: the fade/slide Completed callbacks are driven by WPF
+        // composition frames. Behind a fullscreen game the compositor stops presenting our
+        // window, so those callbacks never fire and the flyout would stay on screen forever.
+        // A dispatcher timer runs off the message loop, so it still fires while the game owns
+        // the screen and finishes the hide on its own.
+        if (_hideGuardTimer == null)
+        {
+            _hideGuardTimer = new DispatcherTimer(DispatcherPriority.Normal);
+            _hideGuardTimer.Tick += (_, _) =>
+            {
+                var guard = _hideGuardTimer;
+                guard?.Stop();
+                if (guard?.Tag is not int guardGen || guardGen != _animGen || !_closing || _genAtClose != guardGen)
+                    return;
+                FinishHide();
+            };
+        }
+        var hideGuard = _hideGuardTimer;
+        hideGuard.Stop();
+        hideGuard.Interval = TimeSpan.FromMilliseconds(closeMs + 150);
+        hideGuard.Tag = gen;
+        hideGuard.Start();
     }
 
     private void FinishHide()

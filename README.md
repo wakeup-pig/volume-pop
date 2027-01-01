@@ -19,9 +19,9 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 
 ## Recent updates
 
+- **v1.1.7** — the flyout now dismisses reliably while a fullscreen game owns the screen: a click outside the panel always hides it, even when the compositor stops presenting the window (previously the close animation's completion callback never fired behind an exclusive-fullscreen game and the panel stayed visible forever).
 - **v1.1.6** — switching speaker / microphone from the device dropdown no longer stutters the menu's close animation.
 - **v1.1.5** — volume sliders accept press-and-slide from anywhere on the track (not just the thumb); tray middle-click mute sends a single tray notification with no icon delay.
-- **v1.1.4** — fixed a one-frame flash when the open animation finished; clicking blank space collapses the panel instantly while keeping the slide / fade animation; card corners rounded 8 px to match the acrylic corner.
 
 ## Download / 下载
 
@@ -65,6 +65,6 @@ MIT
 
 ### 最近更新
 
+- **v1.1.7** — 全屏游戏占用屏幕时弹窗也能可靠收起：点击面板外的空白处必定关闭弹窗，即使合成器已停止呈现窗口（此前在独占全屏游戏中收起动画的完成回调永不触发，面板会一直挂在屏幕上）。
 - **v1.1.6** — 设备下拉菜单切换扬声器 / 麦克风时，小弹窗收起动画全程流畅不卡顿。
-- **v1.1.5** — 音量滑块按在轨道任意位置按住即可左右滑动调节（不再只限圆点）；托盘中键静音只发一次托盘通知，图标刷新不再延迟。
-- **v1.1.4** — 修复展开动画结束的一帧闪屏；点击空白处立即收起且保留滑动淡出动效；卡片四角圆角 8 px，与亚克力圆角对齐。
+- **v1.1.5** — 音量滑块按在轨道任意位置按住即可左右滑动调节（不再只限圆点）；托盘中键静音只发一次托盘通知，图标刷新不再延迟。
