@@ -58,6 +58,9 @@ public sealed class AcrylicBackdrop : IDisposable
     private bool _tintApplied;
     private bool _appliedDark;
     private int _x, _y, _w, _h;
+    // Guards the position state + SetWindowPos: since v1.2.2 the entrance backdrop is tracked
+    // from a dedicated thread while the UI thread can still call ShowAt / MoveTo.
+    private readonly object _moveLock = new();
 
     public bool IsVisible => _visible;
 
@@ -78,13 +81,13 @@ public sealed class AcrylicBackdrop : IDisposable
         EnsureWindow();
         ApplyTint();
         _visible = true;
-        MoveToCore(rectDip, scaleX, scaleY, show: true);
+        lock (_moveLock) MoveToCore(rectDip, scaleX, scaleY, show: true);
     }
 
     public void MoveTo(Rect rectDip, double scaleX = 1.0, double scaleY = 1.0)
     {
         if (_hwnd == IntPtr.Zero || !_visible) return;
-        MoveToCore(rectDip, scaleX, scaleY, show: false);
+        lock (_moveLock) MoveToCore(rectDip, scaleX, scaleY, show: false);
     }
 
     public void Hide()

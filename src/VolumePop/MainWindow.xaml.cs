@@ -115,15 +115,24 @@ public partial class MainWindow : Window
     private long _lastTrayClickTick = long.MinValue / 2;
     private long _lastTrayToggleTick = long.MinValue / 2;
     private long _openUntil;
-    // UI-thread-driven entrance (v1.2.2): the open slide/fade is advanced by a dispatcher timer
-    // instead of a WPF animation so the acrylic backdrop is synced in the very same pass that
-    // moves the card (see StartEntranceAnimation).
-    private DispatcherTimer? _openAnimTimer;
-    private long _openAnimStart;
-    private double _openFrom;
-    private double _openDurMs;
-    private double _openFadeDurMs;
-    private double _openFadeFrom;
+    // Entrance backdrop tracking (v1.2.2): a dedicated thread replays the entrance easing and
+    // moves the acrylic surface directly, so a game-busy UI thread can no longer let the white
+    // card lag behind the content. The WPF entrance animation itself is untouched.
+    private readonly object _entranceTrackLock = new();
+    private volatile bool _entranceTracking;   // true while the thread owns the surface movement
+    private volatile bool _entranceTrackWanted;
+    private Thread? _entranceTrackThread;
+    private int _entranceGen;
+    private long _entranceStartTick;
+    private double _entranceFrom;
+    private double _entranceDurMs;
+    private double _entranceL;
+    private double _entranceCardTopBase;
+    private double _entranceCh;
+    private double _entranceCw;
+    private double _entranceWindowBottom;
+    private double _entranceSX;
+    private double _entranceSY;
     private DispatcherTimer _openRefreshTimer = null!;
     private int _openRefreshGen;
     private DispatcherTimer? _overflowOpenTimer;
@@ -590,25 +599,45 @@ public partial class MainWindow : Window
         Topmost = true;
         KeepTopmost();
 
-        // The entrance is driven on the UI thread (v1.2.2) instead of a WPF animation: every
-        // tick writes the eased card position AND syncs the acrylic backdrop within the same
-        // dispatcher pass, so the white surface can never lag behind the card content. WPF
-        // animations can run on the compositor thread while SyncBackdrop runs on the starved
-        // UI thread — behind a game the two used to desynchronize, showing the volume rows
-        // first and then the acrylic card visibly "opening" underneath them. Manual ticks
-        // freeze both surfaces together instead; the easing curves below match the previous
-        // DoubleAnimations exactly (QuinticEase / QuadraticEase, EaseOut), so the motion looks
-        // identical on the desktop.
         double from = wasVisible ? currentY : SlideDistance();
+        var slide = new DoubleAnimation(from, 0, openDur)
+        {
+            // Fast lift-off followed by a long soft landing, like the native taskbar flyouts
+            EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
+        };
+        slide.Completed += (_, _) =>
+        {
+            if (gen != _animGen) return;
+            // Set the base value BEFORE detaching the animation: detaching first momentarily
+            // restores the pre-animation base (SlideDistance), firing CardSlide.Changed ->
+            // SyncBackdrop and parking the acrylic surface off-screen for one frame (flash).
+            CardSlide.Y = 0;
+            CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+            StopEntranceBackdropTracking();
+        };
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+
+        // The surface fades in while it rises so the leading edge never pops in as a hard line.
         double fadeFrom = wasVisible ? currentOpacity : 0;
-        // Detach any animations still attached (a close interrupted mid-flight), then pin the
-        // captured animated values as the new base values in this same dispatcher pass — no
-        // intermediate frame can present the pre-animation base and flash.
-        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
-        BeginAnimation(OpacityProperty, null);
-        CardSlide.Y = from;
-        Opacity = fadeFrom;
-        StartEntranceAnimation(gen, from, openDur.TotalMilliseconds, fadeFrom);
+        var fade = new DoubleAnimation(fadeFrom, 1, TimeSpan.FromMilliseconds(Math.Min(150, openDur.TotalMilliseconds)))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        };
+        fade.Completed += (_, _) =>
+        {
+            if (gen != _animGen) return;
+            // Same base-value ordering: Opacity's base is 0 before the entrance, so detaching
+            // first would blank the whole card for a frame.
+            Opacity = 1;
+            BeginAnimation(OpacityProperty, null);
+        };
+        BeginAnimation(OpacityProperty, fade);
+        // v1.2.2: the entrance animation itself is untouched (WPF animation, exactly as before).
+        // Only the acrylic backdrop's per-frame tracking moved off the UI thread: over a game the
+        // starved UI thread used to sync the backdrop late, so the volume rows appeared first and
+        // the white card visibly "opened" underneath them a beat later. A dedicated thread now
+        // replays the SAME easing from the SAME clock and moves the surface directly.
+        StartEntranceBackdropTracking(gen, from, openDur.TotalMilliseconds);
 
         _timer.Start();
         if (_settingsShown) StopPeakLoop();
@@ -624,57 +653,93 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Starts the UI-thread-driven entrance. Each 16 ms tick writes the eased card position and
-    /// the window fade, then syncs the acrylic backdrop in the same dispatcher pass, so the
-    /// white surface always matches the visible card exactly — over a game too, where a WPF
-    /// animation and the UI-thread backdrop sync used to drift apart. Any open/close that bumps
-    /// <see cref="_animGen"/> supersedes the running entrance.
+    /// Tracks the acrylic backdrop during the entrance from a dedicated thread (v1.2.2). The
+    /// entrance animation itself is the untouched WPF animation, but the UI-thread backdrop sync
+    /// (CardSlide.Changed → SyncBackdrop) can fall hundreds of milliseconds behind the render
+    /// thread while a game keeps it busy — the volume rows appeared first and the white card
+    /// visibly "opened" underneath them afterwards. This thread replays the SAME easing curve
+    /// (QuinticEase EaseOut) from the SAME clock as the DoubleAnimation and moves the Win32
+    /// surface directly (plain SetWindowPos, no dispatcher involved), so the surface can never
+    /// lag behind the card. The UI thread keeps updating the hit-test snapshot; while tracking,
+    /// SyncBackdrop skips its own MoveTo so the surface has exactly one writer.
     /// </summary>
-    private void StartEntranceAnimation(int gen, double from, double durMs, double fadeFrom)
+    private void StartEntranceBackdropTracking(int gen, double from, double durMs)
     {
-        _openFrom = from;
-        _openDurMs = Math.Max(1, durMs);
-        _openFadeDurMs = Math.Min(150, durMs);
-        _openFadeFrom = Math.Clamp(fadeFrom, 0, 1);
-        _openAnimStart = Environment.TickCount64;
-        if (_openAnimTimer == null)
+        // Geometry snapshot: every input of CardRect() that is constant for this entrance,
+        // read once on the UI thread so the tracking thread never touches WPF objects.
+        _entranceGen = gen;
+        _entranceFrom = from;
+        _entranceDurMs = Math.Max(1, durMs);
+        _entranceL = Left + Card.Margin.Left;
+        _entranceCardTopBase = Top + (Height - Stage.Height) + Card.Margin.Top;
+        _entranceCh = Math.Max(8, Stage.Height - Card.Margin.Top - Card.Margin.Bottom);
+        _entranceCw = Math.Max(8, Width - Card.Margin.Left - Card.Margin.Right);
+        _entranceWindowBottom = Top + Height;
+        var (sx, sy) = DpiScale();
+        _entranceSX = sx;
+        _entranceSY = sy;
+        _entranceStartTick = Environment.TickCount64;
+        lock (_entranceTrackLock)
         {
-            _openAnimTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
-            _openAnimTimer.Tick += EntranceAnimationTick;
+            _entranceTracking = true;
+            _entranceTrackWanted = true;
+            if (_entranceTrackThread is { IsAlive: true }) return;
+            var t = new Thread(EntranceBackdropLoop)
+            {
+                IsBackground = true,
+                Name = "VolumePop.EntranceBackdrop"
+            };
+            _entranceTrackThread = t;
+            t.Start();
         }
-        _openAnimTimer.Tag = gen;
-        _openAnimTimer.Stop();
-        _openAnimTimer.Start();
     }
 
-    private void EntranceAnimationTick(object? sender, EventArgs e)
+    private void StopEntranceBackdropTracking()
     {
-        var timer = _openAnimTimer;
-        if (timer == null || timer.Tag is not int gen || gen != _animGen)
+        _entranceTracking = false;
+        _entranceTrackWanted = false;
+    }
+
+    private void EntranceBackdropLoop()
+    {
+        while (true)
         {
-            timer?.Stop();
-            return;
+            Thread.Sleep(8);
+            bool wanted;
+            int gen;
+            lock (_entranceTrackLock)
+            {
+                wanted = _entranceTrackWanted;
+                gen = _entranceGen;
+            }
+            if (!wanted || gen != _animGen)
+            {
+                _entranceTracking = false;
+                return;
+            }
+            double now = Environment.TickCount64 - _entranceStartTick;
+            double t = Math.Min(1.0, now / _entranceDurMs);
+            // QuinticEase EaseOut — the entrance animation's exact curve.
+            double k = 1.0 - t;
+            double y = _entranceFrom * k * k * k * k * k;
+            double cardTop = _entranceCardTopBase + y;
+            double h = Math.Min(cardTop + _entranceCh, _entranceWindowBottom) - cardTop;
+            var rc = h < 2
+                ? new Rect(_entranceL, -400, _entranceCw, 1)
+                : new Rect(_entranceL, cardTop, _entranceCw, h);
+            _backdrop?.MoveTo(rc, _entranceSX, _entranceSY);
+            if (t >= 1.0)
+            {
+                // Hand the surface back to the UI thread at the settled position.
+                _entranceTracking = false;
+                try { Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+                {
+                    if (gen != _animGen) return;
+                    SyncBackdrop();
+                })); } catch { }
+                return;
+            }
         }
-        double now = Environment.TickCount64 - _openAnimStart;
-        double t = Math.Min(1.0, now / _openDurMs);
-        if (t >= 1.0)
-        {
-            timer.Stop();
-            CardSlide.Y = 0;
-            Opacity = 1;
-            SyncBackdrop();
-            return;
-        }
-        // QuinticEase EaseOut — fast lift-off followed by a long soft landing, like the native
-        // taskbar flyouts.
-        double k = 1.0 - t;
-        double ease = 1.0 - k * k * k * k * k;
-        CardSlide.Y = _openFrom * (1.0 - ease);
-        // The surface fades in while it rises so the leading edge never pops in as a hard line
-        // (QuadraticEase EaseOut over the first 150 ms).
-        double kf = 1.0 - Math.Min(1.0, now / _openFadeDurMs);
-        Opacity = _openFadeFrom + (1.0 - _openFadeFrom) * (1.0 - kf * kf);
-        SyncBackdrop();
     }
 
     /// <summary>
@@ -1110,6 +1175,10 @@ public partial class MainWindow : Window
             B = (int)Math.Ceiling((rc.Y + rc.Height) * sy)
         };
         if (_backdrop is not { IsVisible: true }) return;
+        // During the entrance the tracking thread owns the surface movement (a game-busy UI
+        // thread syncs too late — see StartEntranceBackdropTracking); don't fight it. The
+        // hit-test snapshot above still updates.
+        if (_entranceTracking) return;
         _backdrop.MoveTo(rc, sx, sy);
     }
 
@@ -1408,7 +1477,7 @@ public partial class MainWindow : Window
     {
         Diag.Log($"hide-panel instant={instant} open={_isOpen} closing={_closing}");
         _deactivateTimer?.Stop();
-        _openAnimTimer?.Stop(); // a close always supersedes the running entrance
+        StopEntranceBackdropTracking(); // a close always supersedes the running entrance
         StopOutsideClickPoll();
         StopForegroundGuard();
         if (!_isOpen && !_closing)
