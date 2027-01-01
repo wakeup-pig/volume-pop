@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -137,6 +138,21 @@ public partial class MainWindow : Window
     private sealed class ScreenRect { public int L, T, R, B; }
     private volatile ScreenRect? _cardScreen;
     private static int _ownIntegrityRid = -1;
+
+    // Foreground guard (v1.2.1): while the flyout owns the foreground, the moment a window of a
+    // higher-integrity process (an administrator / anti-cheat game) takes the foreground the
+    // flyout is dismissed on the spot. It does not depend on the mouse hook, the button polling
+    // or WPF's Deactivated event — only on the foreground HWND changing, which every real click
+    // into the game produces. `_fgOwned` records that this open actually got the foreground
+    // (when a game refuses to give it up the guard stays off and the click paths handle it).
+    private volatile bool _fgOwned;
+    private long _fgGuardArmAt;
+    private readonly object _fgGuardLock = new();
+    private Thread? _fgGuardThread;
+    private volatile bool _fgGuardWanted;
+    private int _fgDbgState = -1;
+    private readonly Dictionary<int, (int Rid, long Tick)> _ridCache = new();
+    private readonly object _ridCacheLock = new();
 
     private bool _settingsShown;
     private int _pageGen;
@@ -297,10 +313,19 @@ public partial class MainWindow : Window
                 CloseDeviceMenu(animate: false);
                 return;
             }
+            // Clicking into a higher-integrity game takes the foreground from the flyout and
+            // fires Deactivated right away: dismiss on the spot. Ordinary desktop windows keep
+            // the deferred close below (it lets a theme-change focus steal settle first).
+            if (_fgOwned && IsForegroundHigherIntegrityOther())
+            {
+                Diag.Log("deactivated by elevated foreground -> instant hide");
+                HidePanel(instant: true);
+                return;
+            }
             ScheduleDeactivateHide();
         };
 
-        Activated += (_, _) => { _deactivateTimer?.Stop(); KeepTopmost(); };
+        Activated += (_, _) => { _fgOwned = true; _deactivateTimer?.Stop(); KeepTopmost(); };
 
         // The device menu stays open on its own (StaysOpen=True) so the chip click toggles it
         // reliably: a press anywhere else in the panel closes it.
@@ -475,6 +500,7 @@ public partial class MainWindow : Window
     public void ShowNearTray(bool showSettings = false)
     {
         Diag.Log("open");
+        _fgOwned = false;
         // Marks the tray press as handled, so a genuine outside click right after the panel
         // opens is never mistaken for a stray report from that same press.
         _lastTrayToggleTick = Environment.TickCount64;
@@ -595,6 +621,7 @@ public partial class MainWindow : Window
         _openRefreshTimer.Interval = openDur + TimeSpan.FromMilliseconds(20);
         _openRefreshTimer.Start();
         StartOutsideClickPoll();
+        StartForegroundGuard();
         // SnapPage() laid the card out from the pruned rows above, so it already rises at its
         // final height; the deferred Refresh(force:true) only fills in live values.
     }
@@ -656,7 +683,8 @@ public partial class MainWindow : Window
             // Everything else dismisses the flyout — immediately when it lands on a game.
             try { if (IsPointOverTrayIcon?.Invoke(x, y) == true) continue; } catch { }
             if (IsPointInCardAnyThread(x, y)) continue;
-            Diag.Log($"poll press ({x},{y}) elevated={IsPointOverElevatedWindow(x, y)}");
+            Diag.Log($"poll press ({x},{y})");
+            Diag.Log($"poll press elevated={IsPointOverElevatedWindow(x, y)}");
             int gen = Volatile.Read(ref _animGen);
             try
             {
@@ -668,6 +696,114 @@ public partial class MainWindow : Window
             }
             catch { }
         }
+    }
+
+    /// <summary>Starts the foreground guard for the current open (see <see cref="_fgOwned"/>).</summary>
+    private void StartForegroundGuard()
+    {
+        _fgGuardArmAt = Environment.TickCount64 + 150;
+        lock (_fgGuardLock)
+        {
+            _fgGuardWanted = true;
+            if (_fgGuardThread is { IsAlive: true }) return;
+            var t = new Thread(ForegroundGuardLoop)
+            {
+                IsBackground = true,
+                Name = "VolumePop.ForegroundGuard"
+            };
+            _fgGuardThread = t;
+            t.Start();
+        }
+    }
+
+    private void StopForegroundGuard() => _fgGuardWanted = false;
+
+    /// <summary>
+    /// Watches the foreground window while the flyout is open. A click into the game (elevated /
+    /// anti-cheat protected process) moves the foreground to the game window immediately; unlike
+    /// the mouse hook, the button polling or WPF's Deactivated event, this signal cannot be
+    /// swallowed by the game or delayed by a busy UI thread. The hide itself is still performed
+    /// on the UI thread, and only when the foreground really is a higher-integrity window other
+    /// than this process.
+    /// </summary>
+    private void ForegroundGuardLoop()
+    {
+        while (true)
+        {
+            Thread.Sleep(25);
+            lock (_fgGuardLock)
+            {
+                if (!_fgGuardWanted)
+                {
+                    _fgGuardThread = null;
+                    return;
+                }
+            }
+            if (Environment.TickCount64 < _fgGuardArmAt) continue;
+            bool owned = _fgOwned;
+            bool higher = owned && IsForegroundHigherIntegrityOther();
+            int st = (owned ? 1 : 0) | (higher ? 2 : 0);
+            if (st != _fgDbgState)
+            {
+                _fgDbgState = st;
+                Diag.Log($"fg guard state owned={owned} higher={higher}");
+            }
+            if (!higher) continue;
+            Diag.Log("fg guard: elevated foreground");
+            try
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+                {
+                    if (!_isOpen || _closing || !IsVisible) return;
+                    if (!IsForegroundHigherIntegrityOther()) return;
+                    Diag.Log("fg guard: instant hide");
+                    HidePanel(instant: true);
+                }));
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// True when the foreground window belongs to another process at a higher integrity level
+    /// than this one (the administrator / anti-cheat game the user is playing). Cheap: one
+    /// GetForegroundWindow + cached token-query per pid; safe to call off the UI thread.
+    /// </summary>
+    private bool IsForegroundHigherIntegrityOther()
+    {
+        try
+        {
+            var fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            NativeMethods.GetWindowThreadProcessId(fg, out uint pid);
+            if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+            // Test-only override, honoured solely in diagnostic builds (VolumePop.diag present):
+            // the foreground window counts as elevated only when its title contains the given text.
+            if (Diag.Active)
+            {
+                var want = Environment.GetEnvironmentVariable("VP_DIAG_FG_TITLE");
+                if (!string.IsNullOrEmpty(want))
+                {
+                    var sb = new StringBuilder(256);
+                    NativeMethods.GetWindowTextW(fg, sb, sb.Capacity);
+                    return sb.ToString().Contains(want, StringComparison.Ordinal);
+                }
+            }
+            return ProcessIntegrityRidCached((int)pid) > OwnIntegrityRid();
+        }
+        catch { return false; }
+    }
+
+    private int ProcessIntegrityRidCached(int pid)
+    {
+        long now = Environment.TickCount64;
+        lock (_ridCacheLock)
+        {
+            if (_ridCache.TryGetValue(pid, out var hit) && now - hit.Tick < 2000) return hit.Rid;
+        }
+        int rid = ProcessIntegrityRid(pid);
+        lock (_ridCacheLock) { _ridCache[pid] = (rid, now); }
+        return rid;
     }
 
     /// <summary>
@@ -1225,6 +1361,7 @@ public partial class MainWindow : Window
         Diag.Log($"hide-panel instant={instant} open={_isOpen} closing={_closing}");
         _deactivateTimer?.Stop();
         StopOutsideClickPoll();
+        StopForegroundGuard();
         if (!_isOpen && !_closing)
         {
             // already hidden / hiding, just make sure the timer is idle
@@ -1345,6 +1482,7 @@ public partial class MainWindow : Window
         _hideGuardTimer?.Stop();
         DetachRenderHeartbeat();
         StopOutsideClickPoll();
+        StopForegroundGuard();
         _closing = false;
         _animGen++;
         _openRefreshTimer.Stop();
@@ -1390,6 +1528,12 @@ public partial class MainWindow : Window
 
         [DllImport("user32.dll")]
         public static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder text, int count);
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);

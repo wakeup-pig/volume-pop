@@ -19,6 +19,9 @@ public static class Diag
         catch { return false; }
     }
 
+    /// <summary>True in diagnostic builds (marker file present); gates test-only overrides too.</summary>
+    public static bool Active => Enabled;
+
     public static void Log(string message)
     {
         if (!Enabled) return;
