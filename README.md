@@ -19,9 +19,9 @@ A lightweight Windows 11 style volume flyout for the system tray. Built with C# 
 
 ## Recent updates
 
-- **v1.1.8** — clicking outside the panel now closes it even while an administrator / anti-cheat protected game (e.g. Game for Peace PC) is in the foreground: a polling fallback detects mouse presses directly, so dismissal no longer depends on the global mouse hook or window activation.
+- **v1.1.9** — clicking outside the panel while a game (e.g. Game for Peace PC) is in the foreground now dismisses it immediately instead of after a short delay: the outside-click fallback finishes the hide on the spot when another window owns the foreground, and a composition-frame heartbeat ends the close at once whenever the animation is not actually being rendered.
+- **v1.1.8** — clicking outside the panel now closes it even while an administrator / anti-cheat protected game is in the foreground: a polling fallback detects mouse presses directly, so dismissal no longer depends on the global mouse hook or window activation.
 - **v1.1.7** — the flyout now dismisses reliably while a fullscreen game owns the screen: a click outside the panel always hides it, even when the compositor stops presenting the window (previously the close animation's completion callback never fired behind an exclusive-fullscreen game and the panel stayed visible forever).
-- **v1.1.6** — switching speaker / microphone from the device dropdown no longer stutters the menu's close animation.
 
 ## Download / 下载
 
@@ -65,6 +65,6 @@ MIT
 
 ### 最近更新
 
+- **v1.1.9** — 游戏（如和平精英 PC）在前台时，点击面板外的空白处立即收起、不再延迟：外部点击兜底路径在其它窗口占据前台时当场完成隐藏；同时监听合成帧心跳，收起动画实际未被渲染时立即结束收起。
 - **v1.1.8** — 在管理员 / 反作弊保护的游戏（如和平精英 PC）全屏或前台运行时，点击面板外的空白处同样立即收起面板：新增不依赖全局鼠标钩子与窗口激活状态的按键轮询兜底，直接检测鼠标按键按下并判断点击位置。
-- **v1.1.7** — 全屏游戏占用屏幕时弹窗也能可靠收起：点击面板外的空白处必定关闭弹窗，即使合成器已停止呈现窗口（此前在独占全屏游戏中收起动画的完成回调永不触发，面板会一直挂在屏幕上）。
-- **v1.1.6** — 设备下拉菜单切换扬声器 / 麦克风时，小弹窗收起动画全程流畅不卡顿。
+- **v1.1.7** — 全屏游戏占用屏幕时弹窗也能可靠收起：点击面板外的空白处必定关闭弹窗，即使合成器已停止呈现窗口（此前在独占全屏游戏中收起动画的完成回调永不触发，面板会一直挂在屏幕上）。

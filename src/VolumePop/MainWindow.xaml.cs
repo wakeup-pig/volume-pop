@@ -119,6 +119,13 @@ public partial class MainWindow : Window
     private DispatcherTimer? _overflowOpenTimer;
     private DispatcherTimer? _trimTimer;
     private DispatcherTimer? _hideGuardTimer;
+    // Ticks while the flyout is open/closing: WPF's composition frame heartbeat. If it stops
+    // (a fullscreen game owns the output), the close animation cannot be seen, so the hide is
+    // finished right away instead of waiting out the animation's duration.
+    private long _lastRenderTick;
+    private bool _renderHooked;
+    private long _closeStartTick;
+    private long _closeDeadlineTick;
     // Outside-click fallback that does not depend on the low-level mouse hook or window focus.
     private DispatcherTimer? _outsideClickPoll;
     private bool _pollLWasDown, _pollRWasDown;
@@ -463,6 +470,7 @@ public partial class MainWindow : Window
         // opens is never mistaken for a stray report from that same press.
         _lastTrayToggleTick = Environment.TickCount64;
         _deactivateTimer?.Stop();
+        AttachRenderHeartbeat();
         _trimTimer?.Stop();
         _overflowOpenTimer?.Stop();
         _openRefreshTimer.Stop();
@@ -596,7 +604,7 @@ public partial class MainWindow : Window
         _pollRWasDown = (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0;
         if (_outsideClickPoll == null)
         {
-            _outsideClickPoll = new DispatcherTimer(DispatcherPriority.Input)
+            _outsideClickPoll = new DispatcherTimer(DispatcherPriority.Normal)
             {
                 Interval = TimeSpan.FromMilliseconds(20)
             };
@@ -625,7 +633,45 @@ public partial class MainWindow : Window
         // dropdown or a scrollbar is inside the UI. Everything else dismisses the flyout.
         if (IsPointOverTrayIcon?.Invoke(pt.X, pt.Y) == true) return;
         if (IsPointInOwnUi(pt.X, pt.Y)) return;
-        CloseFromOutsideClick(pt.X, pt.Y);
+        // Only the polling fallback lands here when another window owns the foreground (the
+        // elevated / anti-cheat game case: the mouse hook is silent and the flyout never got
+        // activated). While that window owns the screen the compositor can throttle our window,
+        // so the slide-down cannot be seen and the panel just sits there until the guard timer
+        // kicks in — perceived as a delay. Dismiss on the spot instead; the animated close is
+        // still used whenever the flyout itself holds the foreground (normal desktop clicks,
+        // where the mouse hook handles the press first anyway).
+        bool foregroundOurs = IsForegroundOwned();
+        CloseFromOutsideClick(pt.X, pt.Y, instant: !foregroundOurs);
+    }
+
+    private bool IsForegroundOwned()
+    {
+        try
+        {
+            var fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            var root = NativeMethods.GetAncestor(fg, 2 /* GA_ROOT */);
+            var h = new WindowInteropHelper(this).Handle;
+            return root == h || IsDevicePopupHwnd(root);
+        }
+        catch { return false; }
+    }
+
+    private void AttachRenderHeartbeat()
+    {
+        _lastRenderTick = Environment.TickCount64;
+        if (_renderHooked) return;
+        _renderHooked = true;
+        CompositionTarget.Rendering += OnCompositionFrame;
+    }
+
+    private void OnCompositionFrame(object? sender, EventArgs e) => Volatile.Write(ref _lastRenderTick, Environment.TickCount64);
+
+    private void DetachRenderHeartbeat()
+    {
+        if (!_renderHooked) return;
+        _renderHooked = false;
+        CompositionTarget.Rendering -= OnCompositionFrame;
     }
 
     private bool IsPointInOwnUi(int x, int y)
@@ -836,7 +882,7 @@ public partial class MainWindow : Window
     /// itself is never an "outside" click — the layered window's rectangle is taller than the card,
     /// so the hook cannot tell by rectangle alone. Only a genuine click outside dismisses at once.
     /// </summary>
-    public void CloseFromOutsideClick(int x, int y)
+    public void CloseFromOutsideClick(int x, int y, bool instant = false)
     {
         if (!IsVisible || _closing) return;
         // A fresh tray-icon press precedes Explorer's NIN_SELECT callback by a few tens of
@@ -856,8 +902,9 @@ public partial class MainWindow : Window
         }
         catch { }
         // Start the normal slide-down + fade immediately (no 600 ms suppression, no pre-delay),
-        // but keep the collapse animation the user expects.
-        HidePanel();
+        // but keep the collapse animation the user expects. `instant` is reserved for the
+        // polling fallback when another window owns the foreground (see PollOutsideClick).
+        HidePanel(instant);
     }
 
     /// <summary>
@@ -1102,6 +1149,7 @@ public partial class MainWindow : Window
 
         _closing = true;
         int gen = ++_animGen;
+        _closeStartTick = Environment.TickCount64;
 
         // Finish any running height animation at its current value so the slide-down is smooth.
         double stageNow = Stage.ActualHeight > 0 ? Stage.ActualHeight : Stage.Height;
@@ -1148,22 +1196,37 @@ public partial class MainWindow : Window
         // composition frames. Behind a fullscreen game the compositor stops presenting our
         // window, so those callbacks never fire and the flyout would stay on screen forever.
         // A dispatcher timer runs off the message loop, so it still fires while the game owns
-        // the screen and finishes the hide on its own.
+        // the screen. It also watches the composition-frame heartbeat: if no frame has been
+        // presented since the close began (the animation is not actually visible), there is no
+        // point waiting out its duration — finish the hide right away. When frames do flow the
+        // animation runs normally and the Completed callbacks finish it at their natural end.
+        _closeDeadlineTick = _closeStartTick + (long)Math.Ceiling(closeMs) + 150;
         if (_hideGuardTimer == null)
         {
-            _hideGuardTimer = new DispatcherTimer(DispatcherPriority.Normal);
+            _hideGuardTimer = new DispatcherTimer(DispatcherPriority.Normal)
+            {
+                Interval = TimeSpan.FromMilliseconds(30)
+            };
             _hideGuardTimer.Tick += (_, _) =>
             {
                 var guard = _hideGuardTimer;
-                guard?.Stop();
                 if (guard?.Tag is not int guardGen || guardGen != _animGen || !_closing || _genAtClose != guardGen)
+                {
+                    guard?.Stop();
                     return;
-                FinishHide();
+                }
+                long now = Environment.TickCount64;
+                long elapsed = now - _closeStartTick;
+                bool framesStalled = elapsed >= 80 && now - Volatile.Read(ref _lastRenderTick) >= 80;
+                if (framesStalled || now >= _closeDeadlineTick)
+                {
+                    guard?.Stop();
+                    FinishHide();
+                }
             };
         }
         var hideGuard = _hideGuardTimer;
         hideGuard.Stop();
-        hideGuard.Interval = TimeSpan.FromMilliseconds(closeMs + 150);
         hideGuard.Tag = gen;
         hideGuard.Start();
     }
@@ -1171,6 +1234,8 @@ public partial class MainWindow : Window
     private void FinishHide()
     {
         if (_isOpen || _animGen != _genAtClose) return; // a reopen already took over
+        _hideGuardTimer?.Stop();
+        DetachRenderHeartbeat();
         StopOutsideClickPoll();
         _closing = false;
         _animGen++;
@@ -1219,6 +1284,9 @@ public partial class MainWindow : Window
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT { public int X, Y; }

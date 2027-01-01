@@ -11,9 +11,9 @@
     <RootNamespace>VolumePop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\VolumePop.ico</ApplicationIcon>
-    <Version>1.1.8</Version>
-    <FileVersion>1.1.8.0</FileVersion>
-    <AssemblyVersion>1.1.8.0</AssemblyVersion>
+    <Version>1.1.9</Version>
+    <FileVersion>1.1.9.0</FileVersion>
+    <AssemblyVersion>1.1.9.0</AssemblyVersion>
     <Product>VolumePop</Product>
     <Company>VolumePop</Company>
     <Description>Windows 11 style volume mixer flyout for the system tray</Description>
