@@ -62,6 +62,9 @@ public partial class MainWindow : Window
     /// </summary>
     public Func<bool>? IsTrayMenuOpen { get; set; }
 
+    /// <summary>True when a physical screen point is over the VolumePop tray icon.</summary>
+    public Func<int, int, bool>? IsPointOverTrayIcon { get; set; }
+
     /// <summary>Raised when the volume OSD shows or hides (the tray tooltip yields to it).</summary>
     public event Action? OsdVisibilityChanged;
 
@@ -116,6 +119,9 @@ public partial class MainWindow : Window
     private DispatcherTimer? _overflowOpenTimer;
     private DispatcherTimer? _trimTimer;
     private DispatcherTimer? _hideGuardTimer;
+    // Outside-click fallback that does not depend on the low-level mouse hook or window focus.
+    private DispatcherTimer? _outsideClickPoll;
+    private bool _pollLWasDown, _pollRWasDown;
 
     private bool _settingsShown;
     private int _pageGen;
@@ -571,8 +577,69 @@ public partial class MainWindow : Window
         _openRefreshGen = gen;
         _openRefreshTimer.Interval = openDur + TimeSpan.FromMilliseconds(20);
         _openRefreshTimer.Start();
+        StartOutsideClickPoll();
         // SnapPage() laid the card out from the pruned rows above, so it already rises at its
         // final height; the deferred Refresh(force:true) only fills in live values.
+    }
+
+    /// <summary>
+    /// Starts/restarts the press-polling fallback used to dismiss the flyout on an outside click.
+    /// The global low-level mouse hook is ignored while a higher-integrity (administrator / anti-cheat
+    /// protected) game owns the foreground, and a window that never received activation gets no
+    /// Deactivated event either, so the flyout used to stay on screen until the game was closed.
+    /// GetAsyncKeyState reports the physical button state for the whole desktop regardless of the
+    /// foreground window's privilege level, so polling the left/right press edge catches the click.
+    /// </summary>
+    private void StartOutsideClickPoll()
+    {
+        _pollLWasDown = (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0;
+        _pollRWasDown = (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0;
+        if (_outsideClickPoll == null)
+        {
+            _outsideClickPoll = new DispatcherTimer(DispatcherPriority.Input)
+            {
+                Interval = TimeSpan.FromMilliseconds(20)
+            };
+            _outsideClickPoll.Tick += (_, _) => PollOutsideClick();
+        }
+        if (!_outsideClickPoll.IsEnabled) _outsideClickPoll.Start();
+    }
+
+    private void StopOutsideClickPoll() => _outsideClickPoll?.Stop();
+
+    private void PollOutsideClick()
+    {
+        if (!_isOpen || _closing || !IsVisible)
+        {
+            _outsideClickPoll?.Stop();
+            return;
+        }
+        bool lNow = (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0;
+        bool rNow = (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0;
+        bool pressed = (lNow && !_pollLWasDown) || (rNow && !_pollRWasDown);
+        _pollLWasDown = lNow;
+        _pollRWasDown = rNow;
+        if (!pressed) return;
+        if (!NativeMethods.GetCursorPos(out var pt)) return;
+        // A press on the tray icon belongs to the tray toggle; a press on the card, the device
+        // dropdown or a scrollbar is inside the UI. Everything else dismisses the flyout.
+        if (IsPointOverTrayIcon?.Invoke(pt.X, pt.Y) == true) return;
+        if (IsPointInOwnUi(pt.X, pt.Y)) return;
+        CloseFromOutsideClick(pt.X, pt.Y);
+    }
+
+    private bool IsPointInOwnUi(int x, int y)
+    {
+        try
+        {
+            var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = x, Y = y });
+            if (hit == IntPtr.Zero) return false;
+            var root = NativeMethods.GetAncestor(hit, 2 /* GA_ROOT */);
+            var h = new WindowInteropHelper(this).Handle;
+            if (root == h) return true;
+            return IsDevicePopupHwnd(root);
+        }
+        catch { return false; }
     }
 
     /// <summary>
@@ -1002,6 +1069,7 @@ public partial class MainWindow : Window
     private void HidePanel(bool instant = false)
     {
         _deactivateTimer?.Stop();
+        StopOutsideClickPoll();
         if (!_isOpen && !_closing)
         {
             // already hidden / hiding, just make sure the timer is idle
@@ -1103,6 +1171,7 @@ public partial class MainWindow : Window
     private void FinishHide()
     {
         if (_isOpen || _animGen != _genAtClose) return; // a reopen already took over
+        StopOutsideClickPoll();
         _closing = false;
         _animGen++;
         _openRefreshTimer.Stop();
@@ -1138,6 +1207,21 @@ public partial class MainWindow : Window
     {
         [DllImport("user32.dll")]
         public static extern short GetKeyState(int nVirtKey);
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int nVirtKey);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT { public int X, Y; }
 
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();

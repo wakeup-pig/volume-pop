@@ -167,6 +167,7 @@ public partial class App : Application
         MainWindow = _window;
         _window.TrayCenterX = () => _tray?.IconCenterX();
         _window.IsTrayMenuOpen = () => _trayMenu != null;
+        _window.IsPointOverTrayIcon = (x, y) => _tray?.IsPointOverIcon(x, y) == true;
         _window.OsdVisibilityChanged += ApplyTrayTip;
         _window.IsVisibleChanged += (_, _) => ApplyTrayTip();
         _window.HotkeysChanged += ApplyHotkeys;

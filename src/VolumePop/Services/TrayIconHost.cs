@@ -466,6 +466,10 @@ public sealed class TrayIconHost : IDisposable
         catch { return false; }
     }
 
+    /// <summary>True when the physical screen point lies on this tray icon.</summary>
+    public bool IsPointOverIcon(int x, int y)
+        => !_disposed && IsOverIcon(new NativeMethods.POINT { X = x, Y = y });
+
     private bool IsOverIcon(NativeMethods.POINT pt)
     {
         var id = new NativeMethods.NOTIFYICONIDENTIFIER
