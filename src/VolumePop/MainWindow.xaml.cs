@@ -115,6 +115,15 @@ public partial class MainWindow : Window
     private long _lastTrayClickTick = long.MinValue / 2;
     private long _lastTrayToggleTick = long.MinValue / 2;
     private long _openUntil;
+    // UI-thread-driven entrance (v1.2.2): the open slide/fade is advanced by a dispatcher timer
+    // instead of a WPF animation so the acrylic backdrop is synced in the very same pass that
+    // moves the card (see StartEntranceAnimation).
+    private DispatcherTimer? _openAnimTimer;
+    private long _openAnimStart;
+    private double _openFrom;
+    private double _openDurMs;
+    private double _openFadeDurMs;
+    private double _openFadeFrom;
     private DispatcherTimer _openRefreshTimer = null!;
     private int _openRefreshGen;
     private DispatcherTimer? _overflowOpenTimer;
@@ -314,12 +323,13 @@ public partial class MainWindow : Window
                 return;
             }
             // Clicking into a higher-integrity game takes the foreground from the flyout and
-            // fires Deactivated right away: dismiss on the spot. Ordinary desktop windows keep
-            // the deferred close below (it lets a theme-change focus steal settle first).
+            // fires Deactivated right away: start the normal slide-down collapse the moment the
+            // event arrives (v1.2.2). Recognition must be instant; the dismissal itself keeps
+            // the animated motion so the game behaves exactly like the desktop.
             if (_fgOwned && IsForegroundHigherIntegrityOther())
             {
-                Diag.Log("deactivated by elevated foreground -> instant hide");
-                HidePanel(instant: true);
+                Diag.Log("deactivated by elevated foreground -> animated hide");
+                HidePanel();
                 return;
             }
             ScheduleDeactivateHide();
@@ -580,38 +590,25 @@ public partial class MainWindow : Window
         Topmost = true;
         KeepTopmost();
 
-        double from = wasVisible ? CardSlide.Y : SlideDistance();
-        var slide = new DoubleAnimation(from, 0, openDur)
-        {
-            // Fast lift-off followed by a long soft landing, like the native taskbar flyouts
-            EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
-        };
-        slide.Completed += (_, _) =>
-        {
-            if (gen != _animGen) return;
-            // Set the base value BEFORE detaching the animation: detaching first momentarily
-            // restores the pre-animation base (SlideDistance), firing CardSlide.Changed ->
-            // SyncBackdrop and parking the acrylic surface off-screen for one frame (flash).
-            CardSlide.Y = 0;
-            CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
-        };
-        CardSlide.BeginAnimation(TranslateTransform.YProperty, slide);
-
-        // The surface fades in while it rises so the leading edge never pops in as a hard line.
-        double fadeFrom = wasVisible ? Opacity : 0;
-        var fade = new DoubleAnimation(fadeFrom, 1, TimeSpan.FromMilliseconds(Math.Min(150, openDur.TotalMilliseconds)))
-        {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-        };
-        fade.Completed += (_, _) =>
-        {
-            if (gen != _animGen) return;
-            // Same base-value ordering: Opacity's base is 0 before the entrance, so detaching
-            // first would blank the whole card for a frame.
-            Opacity = 1;
-            BeginAnimation(OpacityProperty, null);
-        };
-        BeginAnimation(OpacityProperty, fade);
+        // The entrance is driven on the UI thread (v1.2.2) instead of a WPF animation: every
+        // tick writes the eased card position AND syncs the acrylic backdrop within the same
+        // dispatcher pass, so the white surface can never lag behind the card content. WPF
+        // animations can run on the compositor thread while SyncBackdrop runs on the starved
+        // UI thread — behind a game the two used to desynchronize, showing the volume rows
+        // first and then the acrylic card visibly "opening" underneath them. Manual ticks
+        // freeze both surfaces together instead; the easing curves below match the previous
+        // DoubleAnimations exactly (QuinticEase / QuadraticEase, EaseOut), so the motion looks
+        // identical on the desktop.
+        double from = wasVisible ? currentY : SlideDistance();
+        double fadeFrom = wasVisible ? currentOpacity : 0;
+        // Detach any animations still attached (a close interrupted mid-flight), then pin the
+        // captured animated values as the new base values in this same dispatcher pass — no
+        // intermediate frame can present the pre-animation base and flash.
+        CardSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        BeginAnimation(OpacityProperty, null);
+        CardSlide.Y = from;
+        Opacity = fadeFrom;
+        StartEntranceAnimation(gen, from, openDur.TotalMilliseconds, fadeFrom);
 
         _timer.Start();
         if (_settingsShown) StopPeakLoop();
@@ -624,6 +621,60 @@ public partial class MainWindow : Window
         StartForegroundGuard();
         // SnapPage() laid the card out from the pruned rows above, so it already rises at its
         // final height; the deferred Refresh(force:true) only fills in live values.
+    }
+
+    /// <summary>
+    /// Starts the UI-thread-driven entrance. Each 16 ms tick writes the eased card position and
+    /// the window fade, then syncs the acrylic backdrop in the same dispatcher pass, so the
+    /// white surface always matches the visible card exactly — over a game too, where a WPF
+    /// animation and the UI-thread backdrop sync used to drift apart. Any open/close that bumps
+    /// <see cref="_animGen"/> supersedes the running entrance.
+    /// </summary>
+    private void StartEntranceAnimation(int gen, double from, double durMs, double fadeFrom)
+    {
+        _openFrom = from;
+        _openDurMs = Math.Max(1, durMs);
+        _openFadeDurMs = Math.Min(150, durMs);
+        _openFadeFrom = Math.Clamp(fadeFrom, 0, 1);
+        _openAnimStart = Environment.TickCount64;
+        if (_openAnimTimer == null)
+        {
+            _openAnimTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+            _openAnimTimer.Tick += EntranceAnimationTick;
+        }
+        _openAnimTimer.Tag = gen;
+        _openAnimTimer.Stop();
+        _openAnimTimer.Start();
+    }
+
+    private void EntranceAnimationTick(object? sender, EventArgs e)
+    {
+        var timer = _openAnimTimer;
+        if (timer == null || timer.Tag is not int gen || gen != _animGen)
+        {
+            timer?.Stop();
+            return;
+        }
+        double now = Environment.TickCount64 - _openAnimStart;
+        double t = Math.Min(1.0, now / _openDurMs);
+        if (t >= 1.0)
+        {
+            timer.Stop();
+            CardSlide.Y = 0;
+            Opacity = 1;
+            SyncBackdrop();
+            return;
+        }
+        // QuinticEase EaseOut — fast lift-off followed by a long soft landing, like the native
+        // taskbar flyouts.
+        double k = 1.0 - t;
+        double ease = 1.0 - k * k * k * k * k;
+        CardSlide.Y = _openFrom * (1.0 - ease);
+        // The surface fades in while it rises so the leading edge never pops in as a hard line
+        // (QuadraticEase EaseOut over the first 150 ms).
+        double kf = 1.0 - Math.Min(1.0, now / _openFadeDurMs);
+        Opacity = _openFadeFrom + (1.0 - _openFadeFrom) * (1.0 - kf * kf);
+        SyncBackdrop();
     }
 
     /// <summary>
@@ -680,7 +731,7 @@ public partial class MainWindow : Window
             int x = pt.X, y = pt.Y;
             // A press on the tray icon belongs to the tray toggle; a press on the card (or inside
             // the open device menu, which the UI-thread check filters) is inside our own UI.
-            // Everything else dismisses the flyout — immediately when it lands on a game.
+            // Everything else starts the normal animated dismissal.
             try { if (IsPointOverTrayIcon?.Invoke(x, y) == true) continue; } catch { }
             if (IsPointInCardAnyThread(x, y)) continue;
             Diag.Log($"poll press ({x},{y})");
@@ -723,8 +774,8 @@ public partial class MainWindow : Window
     /// anti-cheat protected process) moves the foreground to the game window immediately; unlike
     /// the mouse hook, the button polling or WPF's Deactivated event, this signal cannot be
     /// swallowed by the game or delayed by a busy UI thread. The hide itself is still performed
-    /// on the UI thread, and only when the foreground really is a higher-integrity window other
-    /// than this process.
+    /// on the UI thread, with the normal animated collapse — only when the foreground really is
+    /// a higher-integrity window other than this process (v1.2.2).
     /// </summary>
     private void ForegroundGuardLoop()
     {
@@ -756,8 +807,8 @@ public partial class MainWindow : Window
                 {
                     if (!_isOpen || _closing || !IsVisible) return;
                     if (!IsForegroundHigherIntegrityOther()) return;
-                    Diag.Log("fg guard: instant hide");
-                    HidePanel(instant: true);
+                    Diag.Log("fg guard: hide");
+                    HidePanel();
                 }));
             }
             catch { }
@@ -809,10 +860,9 @@ public partial class MainWindow : Window
     /// <summary>
     /// True when the physical point lies on a window owned by a process at a higher integrity
     /// level than this one — in practice the administrator / anti-cheat protected game the user
-    /// is playing. A click there must dismiss the flyout on the spot: over a fullscreen game the
-    /// layered window's slide/fade is throttled or skipped by the compositor, so the animated
-    /// close is only perceived as a delay. Ordinary desktop windows (same integrity) keep the
-    /// smooth slide-out.
+    /// is playing. Since v1.2.2 this no longer changes how the dismissal animates (the collapse
+    /// keeps its slide-down everywhere); it is only reported to the diag log, where it explains
+    /// whether a press landed on the game while the hook was silent.
     /// </summary>
     private bool IsPointOverElevatedWindow(int x, int y)
     {
@@ -1139,13 +1189,11 @@ public partial class MainWindow : Window
         catch { }
         if (IsPointInOpenDeviceMenu(x, y)) return;
         // Start the normal slide-down + fade immediately (no 600 ms suppression, no pre-delay),
-        // but keep the collapse animation the user expects. A click that landed on a window of a
-        // higher-integrity process (an elevated game) is the exception: the compositor is
-        // throttled behind a fullscreen game, so the animated close is only seen late — hide on
-        // the spot instead. Decided from the window under the click point, never from "who owns
-        // the foreground now": on the desktop the foreground has already moved to the clicked
-        // window by the time the hook report is handled here, which is not the same thing.
-        if (!instant) instant = IsPointOverElevatedWindow(x, y);
+        // and keep the collapse animation everywhere (v1.2.2): over a game too. What must be
+        // instant is the recognition — the mouse hook, the button poll and the foreground guard
+        // all start the close within tens of milliseconds — not the motion. The animation itself
+        // is short (110-210 ms) and the hide-guard timer in HidePanel completes it even when the
+        // compositor stalls frames behind a fullscreen game, so nothing lingers.
         Diag.Log($"outside-close ({x},{y}) instant={instant}");
         HidePanel(instant);
     }
@@ -1360,6 +1408,7 @@ public partial class MainWindow : Window
     {
         Diag.Log($"hide-panel instant={instant} open={_isOpen} closing={_closing}");
         _deactivateTimer?.Stop();
+        _openAnimTimer?.Stop(); // a close always supersedes the running entrance
         StopOutsideClickPoll();
         StopForegroundGuard();
         if (!_isOpen && !_closing)
